@@ -274,3 +274,73 @@ def test_main_writes_an_appdx_only_change_with_the_flag(monkeypatch, tmp_path):
     assert doc["diffs"] == []
     (change,) = doc["table_changes"]
     assert (change["location"], change["cells_added"]) == ("appdx:別表", ["二"])
+
+
+# --- review round 1 (codex / intent review) ---
+
+def test_text_beside_a_ruby_is_kept_in_the_diff():
+    # Remarks Sentence with mixed content: recursing into elements alone
+    # dropped 「旧文」 and the change showed nowhere.
+    def appdx(word):
+        return {"tag": "AppdxTable", "attr": {}, "children": [
+            _text("AppdxTableTitle", "別表"),
+            {"tag": "TableStruct", "attr": {}, "children": [
+                _table([["一"]]),
+                {"tag": "Remarks", "attr": {}, "children": [
+                    _text("RemarksLabel", "備考"),
+                    {"tag": "Sentence", "attr": {}, "children": [
+                        word, {"tag": "Ruby", "attr": {}, "children": ["牽", _text("Rt", "けん")]},
+                        "引"]}]}]}]}
+
+    before, after = _pair([_article("1", "規定")], [appdx("旧文")],
+                          [_article("1", "規定")], [appdx("新文")])
+    (change,) = _doc(before, after)["table_changes"]
+    assert "-旧文牽けん引" in change["diff"]
+    assert "+新文牽けん引" in change["diff"]
+
+
+def test_a_renumbered_appdx_is_paired_by_content_not_title():
+    # A new 別表第二 is inserted; the old 第二 becomes 第三 unchanged.
+    x, y, z = [["甲", "一"], ["乙", "二"]], [["丙", "三"], ["丁", "四"]], [["戊", "五"]]
+    before, after = _pair(
+        [_article("1", "規定")], [_appdx("別表第一", x), _appdx("別表第二", y)],
+        [_article("1", "規定")], [_appdx("別表第一", x), _appdx("別表第二", z), _appdx("別表第三", y)],
+    )
+    changes = _doc(before, after)["table_changes"]
+    assert sum(len(t["cells_added"]) for t in changes) == 2
+    assert sum(len(t["cells_removed"]) for t in changes) == 0
+    by_location = {t["location"]: t for t in changes}
+    assert by_location["appdx:別表第三"]["title_before"] == "別表第二"
+    assert by_location["appdx:別表第二"]["cells_added"] == ["戊", "五"]
+
+
+def test_a_table_moved_to_another_article_is_withheld():
+    # Same sequence of tables, so the old whole-law comparison saw nothing,
+    # while table_changes lists both articles.
+    before, after = _pair(
+        [_article("1", "規定", [["甲"]]), _article("2", "規定")], [],
+        [_article("1", "規定"), _article("2", "規定", [["甲"]])], [],
+    )
+    tb, ta = before["law_full_text"], after["law_full_text"]
+    assert diff.compute_table_changes(tb, ta)
+    assert diff.tables_changed(tb, ta) is True
+
+
+def test_a_header_cell_is_not_a_cell():
+    # #28's cross-check counted TableColumn only.
+    def struct(head):
+        return {"tag": "TableStruct", "attr": {}, "children": [
+            {"tag": "Table", "attr": {}, "children": [
+                {"tag": "TableHeaderRow", "attr": {}, "children": [
+                    {"tag": "TableHeaderColumn", "attr": {}, "children": [head]}]},
+                {"tag": "TableRow", "attr": {}, "children": [_column("甲")]}]}]}
+
+    def art(head):
+        a = _article("1", "規定")
+        a["children"][1]["children"].append(struct(head))
+        return a
+
+    before, after = _pair([art("区分")], [], [art("種別")], [])
+    (change,) = _doc(before, after)["table_changes"]
+    assert (change["cells_added"], change["cells_removed"]) == ([], [])
+    assert "+｜種別｜" in change["diff"]
