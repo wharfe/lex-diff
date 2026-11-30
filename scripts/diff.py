@@ -494,11 +494,15 @@ def table_cells(node: dict) -> list[str]:
 def _tables_by_location(node, ctx: dict, out: dict) -> None:
     """location -> {kind, title, is_suppl, tables} over the outermost tables.
 
-    A location is where a reader would look for the table: the article (keyed
-    as find_articles keys it), the 別表 (by its title, not its Num attribute,
-    which e-Gov drops with no change in content), or the 附則 block. Several
-    tables in one article share its location; their cells are compared as one
-    multiset, so reordering them within the article is not a change of cells.
+    A location is the article (keyed as find_articles keys it), the 附則
+    block, or "appdx": every 別表 of the 本則 together, and those of one
+    amending law's 附則 together. 別表 are not told apart: a title is what an
+    amendment renumbers (a new 別表第二 makes the old one 第三), and pairing
+    them by title or by shared cells was tried and mis-paired in two review
+    rounds (#54) — similar 別表 swapped, one location reported twice. Pooled,
+    the cell lists are exact, the same law-wide unit #28 measured; which 別表
+    a line belongs to is in the `diff`, where each title is a line. Several
+    tables in one article are pooled the same way.
     """
     if not isinstance(node, dict):
         return
@@ -520,16 +524,9 @@ def _tables_by_location(node, ctx: dict, out: dict) -> None:
                       if isinstance(c, dict) and c.get("tag") == "ArticleTitle"), "")
         ctx = {**ctx, "location": key(attr.get("Num", "")), "kind": "article", "title": title}
     elif "Appdx" in tag:
-        title = next((extract_text(c).strip() for c in node.get("children", [])
-                      if isinstance(c, dict) and str(c.get("tag", "")).endswith("Title")), "")
-        base = key("appdx:" + ("".join(title.split()) or tag))
-        # Two 別表 with one title stay apart, numbered in document order.
-        location, n = base, 1
-        while location in out:
-            n += 1
-            location = f"{base}#{n}"
-        out[location] = {"kind": "appdx", "title": title or tag,
-                         "is_suppl": ctx["in_suppl"], "tables": [node]}
+        entry = out.setdefault(key("appdx"), {"kind": "appdx", "title": "別表",
+                                              "is_suppl": ctx["in_suppl"], "tables": []})
+        entry["tables"].append(node)
         return
 
     if tag in ("TableStruct", "Table"):
@@ -590,70 +587,6 @@ def _multiset_minus(xs: list[str], ys: list[str]) -> list[str]:
     return result
 
 
-# Share of cells two 別表 must have in common to be taken as one table.
-APPDX_MATCH_RATIO = 0.5
-
-
-def _pair_locations(before: dict, after: dict) -> list[tuple[str | None, str | None]]:
-    """(before location, after location) pairs; None where a side has none.
-
-    Articles and 附則 blocks pair by key. A 別表 is keyed by its title, and a
-    title is what an amendment renumbers: inserting a new 別表第二 turns the
-    old one into 別表第三, so pairing by title would set the old 第二 against
-    the new one and report every cell of both. 別表 therefore pair first by
-    content — the largest share of common cells, at least APPDX_MATCH_RATIO,
-    within one 附則 namespace — and only then by title; what is left over was
-    added or removed whole.
-    """
-    def is_appdx(locs: dict, k: str) -> bool:
-        return locs[k]["kind"] == "appdx"
-
-    def namespace(k: str) -> str:
-        return k.rsplit("appdx:", 1)[0]
-
-    pairs: list[tuple[str | None, str | None]] = []
-    old_appdx = [k for k in before if is_appdx(before, k)]
-    new_appdx = [k for k in after if is_appdx(after, k)]
-    for k in before:
-        if not is_appdx(before, k):
-            pairs.append((k, k if k in after and not is_appdx(after, k) else None))
-    for k in after:
-        if not is_appdx(after, k) and (k not in before or is_appdx(before, k)):
-            pairs.append((None, k))
-
-    def cells(locs: dict, k: str) -> Counter:
-        return Counter(c for t in locs[k]["tables"] for c in table_cells(t))
-
-    old_cells = {k: cells(before, k) for k in old_appdx}
-    new_cells = {k: cells(after, k) for k in new_appdx}
-    candidates = []
-    for o in old_appdx:
-        for n in new_appdx:
-            if namespace(o) != namespace(n):
-                continue
-            size = max(sum(old_cells[o].values()), sum(new_cells[n].values()))
-            if not size:
-                continue
-            ratio = sum((old_cells[o] & new_cells[n]).values()) / size
-            if ratio >= APPDX_MATCH_RATIO:
-                candidates.append((-ratio, o != n, old_appdx.index(o), new_appdx.index(n), o, n))
-    paired_old: set[str] = set()
-    paired_new: set[str] = set()
-    for *_, o, n in sorted(candidates):
-        if o not in paired_old and n not in paired_new:
-            pairs.append((o, n))
-            paired_old.add(o)
-            paired_new.add(n)
-    for o in old_appdx:
-        if o not in paired_old and o in after and o not in paired_new and is_appdx(after, o):
-            pairs.append((o, o))
-            paired_old.add(o)
-            paired_new.add(o)
-    pairs.extend((o, None) for o in old_appdx if o not in paired_old)
-    pairs.extend((None, n) for n in new_appdx if n not in paired_new)
-    return pairs
-
-
 def compute_table_changes(before_tree: dict, after_tree: dict) -> list[dict]:
     """Every location whose tables differ, with the cells added and removed.
 
@@ -666,10 +599,9 @@ def compute_table_changes(before_tree: dict, after_tree: dict) -> list[dict]:
     before = tables_by_location(before_tree)
     after = tables_by_location(after_tree)
     changes = []
-    for old_loc, new_loc in _pair_locations(before, after):
-        old = before.get(old_loc) if old_loc else None
-        new = after.get(new_loc) if new_loc else None
-        location = new_loc or old_loc
+    for location in [*before, *(k for k in after if k not in before)]:
+        old = before.get(location)
+        new = after.get(location)
         old_tables = old["tables"] if old else []
         new_tables = new["tables"] if new else []
         if [_without_attrs(t) for t in old_tables] == [_without_attrs(t) for t in new_tables]:
@@ -684,7 +616,6 @@ def compute_table_changes(before_tree: dict, after_tree: dict) -> list[dict]:
             "kind": meta["kind"],
             "title": meta["title"],
             "is_suppl": meta["is_suppl"],
-            **({"title_before": old["title"]} if old and new and old["title"] != new["title"] else {}),
             "cells_added": _multiset_minus(new_cells, old_cells),
             "cells_removed": _multiset_minus(old_cells, new_cells),
             "diff": list(unified_diff(

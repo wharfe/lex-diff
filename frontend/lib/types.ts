@@ -102,7 +102,8 @@ export interface LawDiffData {
 }
 
 export interface TableChange {
-  /** Article key as in `diffs`, `appdx:<別表 title>`, or a 附則 block key. */
+  /** Article key as in `diffs`, a 附則 block key, or `appdx` (every 別表 of
+   *  the 本則 pooled; a 附則's 別表 as `suppl_<AmendLawNum>_appdx`). */
   location: string;
   kind: "article" | "appdx" | "provision";
   title: string;

@@ -120,16 +120,17 @@ def test_changed_cells_are_in_table_changes():
     doc = _doc(*_table_amendment())
 
     by_location = {t["location"]: t for t in doc["table_changes"]}
-    assert set(by_location) == {"1", "appdx:別表第一（第一条関係）"}
+    assert set(by_location) == {"1", "appdx"}
 
     art = by_location["1"]
     assert (art["kind"], art["is_suppl"]) == ("article", False)
     assert art["cells_added"] == ["丙"]
     assert art["cells_removed"] == ["乙"]
 
-    appdx = by_location["appdx:別表第一（第一条関係）"]
+    appdx = by_location["appdx"]
     assert appdx["kind"] == "appdx"
-    assert appdx["title"] == "別表第一（第一条関係）"
+    assert appdx["title"] == "別表"
+    assert "+｜二｜登　録｜" in appdx["diff"]
     # Whitespace is removed inside a cell, as in #28's cross-check.
     assert appdx["cells_added"] == ["二", "登録"]
     assert appdx["cells_removed"] == []
@@ -196,7 +197,7 @@ def test_appdx_in_suppl_is_namespaced_by_its_amending_law():
     before = snap([["旧"]], f"{LAW_ID}_20260331", "前の改正法", "2025-04-01")
     after = snap([["新"]], f"{LAW_ID}_20260401", "表テスト法の一部を改正する法律", AFTER)
     (change,) = _doc(before, after)["table_changes"]
-    assert change["location"] == diff.suppl_key(AMEND, "appdx:附則別表")
+    assert change["location"] == diff.suppl_key(AMEND, "appdx")
     assert (change["kind"], change["is_suppl"]) == ("appdx", True)
     assert (change["cells_added"], change["cells_removed"]) == (["新"], ["旧"])
 
@@ -222,7 +223,7 @@ def test_table_change_diff_has_the_changed_row():
     doc = _doc(*_table_amendment())
     by_location = {t["location"]: t for t in doc["table_changes"]}
     assert "-｜乙｜二千円｜" in by_location["1"]["diff"]
-    assert "+｜二｜登　録｜" in by_location["appdx:別表第一（第一条関係）"]["diff"]
+    assert "+｜二｜登　録｜" in by_location["appdx"]["diff"]
 
 
 def test_format_paragraph_keeps_the_marker_by_default():
@@ -260,7 +261,7 @@ def test_main_still_withholds_a_table_change_by_default(monkeypatch, tmp_path):
 def test_main_writes_table_changes_with_the_flag(monkeypatch, tmp_path):
     out = _run_main(monkeypatch, tmp_path, *_table_amendment(), "--include-tables")
     doc = json.loads(out.read_text())
-    assert {t["location"] for t in doc["table_changes"]} == {"1", "appdx:別表第一（第一条関係）"}
+    assert {t["location"] for t in doc["table_changes"]} == {"1", "appdx"}
 
 
 def test_main_writes_an_appdx_only_change_with_the_flag(monkeypatch, tmp_path):
@@ -273,7 +274,7 @@ def test_main_writes_an_appdx_only_change_with_the_flag(monkeypatch, tmp_path):
     doc = json.loads(out.read_text())
     assert doc["diffs"] == []
     (change,) = doc["table_changes"]
-    assert (change["location"], change["cells_added"]) == ("appdx:別表", ["二"])
+    assert (change["location"], change["cells_added"]) == ("appdx", ["二"])
 
 
 # --- review round 1 (codex / intent review) ---
@@ -299,19 +300,28 @@ def test_text_beside_a_ruby_is_kept_in_the_diff():
     assert "+新文牽けん引" in change["diff"]
 
 
-def test_a_renumbered_appdx_is_paired_by_content_not_title():
-    # A new 別表第二 is inserted; the old 第二 becomes 第三 unchanged.
+def test_a_renumbered_appdx_moves_no_cell():
+    # A new 別表第二 is inserted; the old 第二 becomes 第三 unchanged. Pairing
+    # by title reported every cell of both; only the new table's cells moved.
     x, y, z = [["甲", "一"], ["乙", "二"]], [["丙", "三"], ["丁", "四"]], [["戊", "五"]]
     before, after = _pair(
         [_article("1", "規定")], [_appdx("別表第一", x), _appdx("別表第二", y)],
         [_article("1", "規定")], [_appdx("別表第一", x), _appdx("別表第二", z), _appdx("別表第三", y)],
     )
-    changes = _doc(before, after)["table_changes"]
-    assert sum(len(t["cells_added"]) for t in changes) == 2
-    assert sum(len(t["cells_removed"]) for t in changes) == 0
-    by_location = {t["location"]: t for t in changes}
-    assert by_location["appdx:別表第三"]["title_before"] == "別表第二"
-    assert by_location["appdx:別表第二"]["cells_added"] == ["戊", "五"]
+    (change,) = _doc(before, after)["table_changes"]
+    assert change["location"] == "appdx"
+    assert (change["cells_added"], change["cells_removed"]) == (["戊", "五"], [])
+    assert "+別表第三" in change["diff"]
+
+
+def test_two_appdx_that_swap_places_are_a_change():
+    x, y = [["甲"]], [["乙"]]
+    before, after = _pair([_article("1", "規定")], [_appdx("別表第一", x), _appdx("別表第二", y)],
+                          [_article("1", "規定")], [_appdx("別表第一", y), _appdx("別表第二", x)])
+    tb, ta = before["law_full_text"], after["law_full_text"]
+    (change,) = diff.compute_table_changes(tb, ta)
+    assert (change["cells_added"], change["cells_removed"]) == ([], [])
+    assert diff.tables_changed(tb, ta) is True
 
 
 def test_a_table_moved_to_another_article_is_withheld():

@@ -182,7 +182,8 @@ that shape:
   twice in review before this was made the rule.
 - **Tables are in the diff JSON but on no page yet** (#54). `diff.py` renders an
   article's 条文中の表 as `｜cell｜cell｜` lines, and `table_changes` lists per
-  location (article, `appdx:<別表 title>`, 附則 block) the cells added/removed —
+  location (article, 附則 block, or `appdx` = all 別表 pooled, because pairing
+  them by title or content mis-paired) the cells added/removed —
   TableColumn text with whitespace removed, as a multiset — plus a `-`/`+` view
   for 別表 that are Items rather than cells. A pair whose tables changed is still
   withheld by default (`tables_changed`, exit 3); `--include-tables` writes it,
