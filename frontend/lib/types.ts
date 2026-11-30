@@ -96,6 +96,22 @@ export interface LawDiffData {
   proposer?: Proposer;
   /** Present only on diffs built by pending.py (no AI prose). */
   pending?: PendingInfo;
+  /** Present only when a table changed (diff.py --include-tables). Not shown
+   *  on any page yet; 条文中の表 also appear as ｜cell｜ lines in `diffs`. */
+  table_changes?: TableChange[];
+}
+
+export interface TableChange {
+  /** Article key as in `diffs`, a 附則 block key, or `appdx` (every 別表 of
+   *  the 本則 pooled; a 附則's 別表 as `suppl_<AmendLawNum>_appdx`). */
+  location: string;
+  kind: "article" | "appdx" | "provision";
+  title: string;
+  is_suppl: boolean;
+  /** Cell text with all whitespace removed; a multiset difference. */
+  cells_added: string[];
+  cells_removed: string[];
+  diff: string[];
 }
 
 // Proposer types

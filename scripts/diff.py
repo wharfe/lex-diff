@@ -1,7 +1,11 @@
 """Compute structural diff between two versions of a law.
 
 Usage:
-    python scripts/diff.py <law_id> <date_before> <date_after>
+    python scripts/diff.py <law_id> <date_before> <date_after> [--include-tables]
+
+A pair whose tables changed is withheld (exit 3) unless --include-tables is
+given: the JSON then carries table_changes, but 別表 changes are not on any
+page yet, so publishing such a diff is a human call (#56).
 
 Example:
     python scripts/diff.py 129AC0000000089 2024-03-31 2024-04-01
@@ -10,6 +14,7 @@ Example:
 import sys
 import json
 from pathlib import Path
+from collections import Counter
 from difflib import unified_diff
 
 from lawtext import extract_text, walk_tags
@@ -121,7 +126,7 @@ def find_articles(
                 else:
                     paragraphs.append({
                         "num": child.get("attr", {}).get("Num", ""),
-                        "text": format_paragraph(child),
+                        "text": format_paragraph(child, tables=TABLE_ROWS),
                     })
             if paragraphs:
                 title = label or "附則"
@@ -158,7 +163,7 @@ def find_articles(
                     title = f"{title} {caption}".strip()
             elif child_tag == "Paragraph":
                 para_num = child.get("attr", {}).get("Num", "")
-                para_text = format_paragraph(child)
+                para_text = format_paragraph(child, tables=TABLE_ROWS)
                 paragraphs.append({"num": para_num, "text": para_text})
 
         results.append({
@@ -176,7 +181,38 @@ def find_articles(
     return results
 
 
-def format_paragraph(node: dict) -> str:
+# How format_paragraph renders a TableStruct. The default stays the marker:
+# articles.py renders today's text with it and its version gate fails closed on
+# that marker (LOSSY_TABLE_MARKER there). diff.py's own articles use the rows,
+# so a changed cell is a -/+ line of its article (#54).
+TABLE_MARKER = "marker"
+TABLE_ROWS = "rows"
+
+
+def format_table(node: dict) -> list[str]:
+    """A TableStruct as lines: its title, one ｜cell｜cell｜ line per row, remarks.
+
+    Cell text keeps its own spacing (it is for reading); the cell comparison in
+    table_changes removes whitespace instead.
+    """
+    lines = []
+    for child in walk_tags(node, {"TableStructTitle", "TableRow", "TableHeaderRow", "Remarks"}):
+        tag = child.get("tag")
+        if tag in ("TableRow", "TableHeaderRow"):
+            cells = [
+                extract_text(c).strip()
+                for c in child.get("children", [])
+                if isinstance(c, dict) and c.get("tag") in TABLE_CELL_TAGS
+            ]
+            lines.append("｜" + "｜".join(cells) + "｜")
+        else:
+            text = extract_text(child).strip()
+            if text:
+                lines.append(text)
+    return lines
+
+
+def format_paragraph(node: dict, tables: str = TABLE_MARKER) -> str:
     """Format a Paragraph node into readable text."""
     parts = []
     for child in node.get("children", []):
@@ -189,10 +225,13 @@ def format_paragraph(node: dict) -> str:
         if tag == "ParagraphSentence":
             parts.append(extract_text(child).strip())
         elif tag == "Item":
-            item_text = format_item(child, indent=1)
+            item_text = format_item(child, indent=1, tables=tables)
             parts.append(item_text)
         elif tag == "TableStruct":
-            parts.append("[表]")
+            if tables == TABLE_ROWS:
+                parts.extend(format_table(child))
+            else:
+                parts.append("[表]")
         else:
             text = extract_text(child).strip()
             if text:
@@ -200,7 +239,7 @@ def format_paragraph(node: dict) -> str:
     return "\n".join(parts)
 
 
-def format_item(node: dict, indent: int = 1) -> str:
+def format_item(node: dict, indent: int = 1, tables: str = TABLE_MARKER) -> str:
     """Format an Item node with proper indentation."""
     prefix = "　" * indent
     parts = []
@@ -212,7 +251,9 @@ def format_item(node: dict, indent: int = 1) -> str:
         if tag in ("ItemTitle", "ItemSentence"):
             parts.append(prefix + extract_text(child).strip())
         elif tag.startswith("Subitem"):
-            parts.append(format_item(child, indent + 1))
+            parts.append(format_item(child, indent + 1, tables))
+        elif tag == "TableStruct" and tables == TABLE_ROWS:
+            parts.extend(prefix + line for line in format_table(child))
         else:
             text = extract_text(child).strip()
             if text:
@@ -381,6 +422,9 @@ def compute_stats(diffs: list[dict]) -> dict:
 
 # Exit status when a table changed: the diff is withheld, not failed.
 TABLES_CHANGED_EXIT = 3
+# Writes such a pair anyway, with table_changes (#54). Not for publishing
+# without a look: 別表 changes are in the JSON only, on no page yet.
+INCLUDE_TABLES_FLAG = "--include-tables"
 
 
 # Shipped before tables_changed existed, with a table change it never saw
@@ -396,18 +440,22 @@ SHIPPED_WITH_TABLE_CHANGES = frozenset({
 def tables_changed(before_tree: dict, after_tree: dict) -> bool:
     """Whether any table differs between the two texts, by its text alone.
 
-    format_paragraph collapses every table to LOSSY_TABLE_MARKER and
-    find_articles never reads 別表 (Appdx*), so a table change is invisible to
-    compute_diff: a table-only amendment would look like no change, and a diff
-    beside one would claim to be complete. Until tables are diffed, such a
-    revision is not published at all (#28). Attributes are ignored: e-Gov
+    compute_diff only sees the tables inside articles, never 別表 (Appdx*), and
+    no page shows table_changes yet, so such a revision is still withheld by
+    default (#28; main() writes it only with INCLUDE_TABLES_FLAG, #54).
+    True whenever compute_table_changes lists anything — a table that moves
+    to another article, unchanged, is a change there — and also when the
+    law's sequence of tables differs, so the withholding is never looser than
+    what table_changes would publish. Attributes are ignored: e-Gov
     drops AppdxTable Num="1" between snapshots with no change in content. The
     row and cell structure is kept: joining the text alone reads
     ["A", "BC"] -> ["AB", "C"] as no change.
     """
     def tables(tree):
         return [_without_attrs(n) for n in _outermost_tables(tree)]
-    return tables(before_tree) != tables(after_tree)
+    if tables(before_tree) != tables(after_tree):
+        return True
+    return bool(compute_table_changes(before_tree, after_tree))
 
 
 def _without_attrs(node):
@@ -426,6 +474,156 @@ def _outermost_tables(node) -> list[dict]:
     for child in node.get("children", []):
         found.extend(_outermost_tables(child))
     return found
+
+
+# Rendered in rows; only TableColumn is a cell of table_changes (below).
+TABLE_CELL_TAGS = ("TableColumn", "TableHeaderColumn")
+
+
+def table_cells(node: dict) -> list[str]:
+    """Each cell's text with every whitespace removed, in document order.
+
+    The unit #28's houritsu cross-check measured (TableColumn text, spaces
+    dropped), so #55 can compare table_changes against houritsu as is. A
+    header (TableHeaderColumn) is not a cell here; a change to one still
+    yields an entry, and its `diff` shows it.
+    """
+    return ["".join(extract_text(c).split()) for c in walk_tags(node, {"TableColumn"})]
+
+
+def _tables_by_location(node, ctx: dict, out: dict) -> None:
+    """location -> {kind, title, is_suppl, tables} over the outermost tables.
+
+    A location is the article (keyed as find_articles keys it), the 附則
+    block, or "appdx": every 別表 of the 本則 together, and those of one
+    amending law's 附則 together. 別表 are not told apart: a title is what an
+    amendment renumbers (a new 別表第二 makes the old one 第三), and pairing
+    them by title or by shared cells was tried and mis-paired in two review
+    rounds (#54) — similar 別表 swapped, one location reported twice. Pooled,
+    the cell lists are exact, the same law-wide unit #28 measured; which 別表
+    a line belongs to is in the `diff`, where each title is a line. Several
+    tables in one article are pooled the same way.
+    """
+    if not isinstance(node, dict):
+        return
+    tag = str(node.get("tag", ""))
+    attr = node.get("attr", {}) or {}
+
+    def key(local: str) -> str:
+        return suppl_key(ctx["amend"], local) if ctx["in_suppl"] else local
+
+    if tag == "SupplProvision":
+        amend = attr.get("AmendLawNum")
+        label = next((extract_text(c).strip() for c in node.get("children", [])
+                      if isinstance(c, dict) and c.get("tag") == "SupplProvisionLabel"), "")
+        ctx = {"in_suppl": True, "amend": amend}
+        ctx.update(location=key(SUPPL_BLOCK_BODY), kind="provision",
+                   title=f"{label or '附則'}（{amend}）" if amend else (label or "附則"))
+    elif tag == "Article":
+        title = next((extract_text(c).strip() for c in node.get("children", [])
+                      if isinstance(c, dict) and c.get("tag") == "ArticleTitle"), "")
+        ctx = {**ctx, "location": key(attr.get("Num", "")), "kind": "article", "title": title}
+    elif "Appdx" in tag:
+        entry = out.setdefault(key("appdx"), {"kind": "appdx", "title": "別表",
+                                              "is_suppl": ctx["in_suppl"], "tables": []})
+        entry["tables"].append(node)
+        return
+
+    if tag in ("TableStruct", "Table"):
+        entry = out.setdefault(ctx["location"], {"kind": ctx["kind"], "title": ctx["title"],
+                                                 "is_suppl": ctx["in_suppl"], "tables": []})
+        entry["tables"].append(node)
+        return
+
+    for child in node.get("children", []) or []:
+        _tables_by_location(child, ctx, out)
+
+
+def tables_by_location(tree: dict) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    _tables_by_location(tree, {"in_suppl": False, "amend": None, "location": "main",
+                               "kind": "provision", "title": "本文"}, out)
+    return out
+
+
+def table_lines(node) -> list[str]:
+    """Any table-like subtree as reading lines, for the -/+ view of table_changes.
+
+    Rows become ｜cell｜cell｜ lines; an Item is its title and sentence on one
+    line; every other leaf is a line of its own. Not every 別表 is cells —
+    公益通報者保護法's is a list of Items, so a wording change in it moves no
+    cell at all, and only these lines show it.
+    """
+    if not isinstance(node, dict):
+        return []
+    tag = str(node.get("tag", ""))
+    children = [c for c in node.get("children", []) or [] if isinstance(c, dict)]
+    if tag in ("TableRow", "TableHeaderRow"):
+        return ["｜" + "｜".join(extract_text(c).strip() for c in children
+                                 if c.get("tag") in TABLE_CELL_TAGS) + "｜"]
+    if tag == "Item" or tag.startswith("Subitem"):
+        head = [c for c in children if str(c.get("tag", "")).endswith(("Title", "Sentence"))]
+        rest = [c for c in children if c not in head]
+        line = "　".join(t for t in (extract_text(c).strip() for c in head) if t)
+        return ([line] if line else []) + [l for c in rest for l in table_lines(c)]
+    # Mixed content (text beside a Ruby, say) is one line: recursing into the
+    # element children alone would drop the text between them.
+    has_text = any(isinstance(c, str) and c.strip() for c in node.get("children", []) or [])
+    if not children or has_text:
+        text = extract_text(node).strip()
+        return [text] if text else []
+    return [l for c in children for l in table_lines(c)]
+
+
+def _multiset_minus(xs: list[str], ys: list[str]) -> list[str]:
+    """xs without ys, multiplicity kept, in xs's order."""
+    remaining = Counter(ys)
+    result = []
+    for x in xs:
+        if remaining[x]:
+            remaining[x] -= 1
+        else:
+            result.append(x)
+    return result
+
+
+def compute_table_changes(before_tree: dict, after_tree: dict) -> list[dict]:
+    """Every location whose tables differ, with the cells added and removed.
+
+    Whether a location changed is judged on the whole table without attributes
+    (the same rule as tables_changed), so a change outside the cells — a title,
+    remarks, the Items of a list-style 別表 — still yields an entry, possibly
+    with both cell lists empty; its `diff` (table_lines, unified) shows what
+    moved. The cell lists are multiset differences.
+    """
+    before = tables_by_location(before_tree)
+    after = tables_by_location(after_tree)
+    changes = []
+    for location in [*before, *(k for k in after if k not in before)]:
+        old = before.get(location)
+        new = after.get(location)
+        old_tables = old["tables"] if old else []
+        new_tables = new["tables"] if new else []
+        if [_without_attrs(t) for t in old_tables] == [_without_attrs(t) for t in new_tables]:
+            continue
+        old_cells = [c for t in old_tables for c in table_cells(t)]
+        new_cells = [c for t in new_tables for c in table_cells(t)]
+        meta = new or old
+        old_lines = [l for t in old_tables for l in table_lines(t)]
+        new_lines = [l for t in new_tables for l in table_lines(t)]
+        changes.append({
+            "location": location,
+            "kind": meta["kind"],
+            "title": meta["title"],
+            "is_suppl": meta["is_suppl"],
+            "cells_added": _multiset_minus(new_cells, old_cells),
+            "cells_removed": _multiset_minus(old_cells, new_cells),
+            "diff": list(unified_diff(
+                old_lines, new_lines,
+                fromfile=f"旧 {meta['title']}", tofile=f"新 {meta['title']}", lineterm="",
+            )),
+        })
+    return changes
 
 
 def amendment_titles_on(
@@ -503,6 +701,9 @@ def build_diff_document(
 
     # Build output
     stats = compute_stats(diffs)
+    table_changes = compute_table_changes(
+        before_data["law_full_text"], after_data["law_full_text"]
+    )
 
     output = {
         "law_id": law_id,
@@ -526,18 +727,24 @@ def build_diff_document(
     }
     if len(titles) > 1:
         output["revision_after"]["amendment_law_titles"] = titles
+    # Only when there is one: pending.py --check compares rebuilt documents to
+    # shipped ones, none of which carry the key.
+    if table_changes:
+        output["table_changes"] = table_changes
 
     return output
 
 
 def main():
-    if len(sys.argv) < 4:
+    flags = [a for a in sys.argv[1:] if a.startswith("--")]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    unknown = [f for f in flags if f != INCLUDE_TABLES_FLAG]
+    if len(args) != 3 or unknown:
         print(__doc__)
         sys.exit(1)
+    include_tables = INCLUDE_TABLES_FLAG in flags
 
-    law_id = sys.argv[1]
-    date_before = sys.argv[2]
-    date_after = sys.argv[3]
+    law_id, date_before, date_after = args
 
     before_path = RAW_DIR / f"{law_id}_{date_before}.json"
     after_path = RAW_DIR / f"{law_id}_{date_after}.json"
@@ -576,11 +783,18 @@ def main():
     out_path = DIFF_DIR / f"{law_id}_{date_before}_{date_after}.json"
     # A stale file from an earlier run must not survive either refusal below.
     # Only data/diffs is touched: unpublishing a shipped page is a human call.
-    if tables_changed(before_data["law_full_text"], after_data["law_full_text"]):
+    if (
+        tables_changed(before_data["law_full_text"], after_data["law_full_text"])
+        and not include_tables
+    ):
         out_path.unlink(missing_ok=True)
-        print("TABLES CHANGED — diff withheld until tables are diffed.")
+        print(f"TABLES CHANGED — diff withheld (pass {INCLUDE_TABLES_FLAG} to write it).")
         sys.exit(TABLES_CHANGED_EXIT)
-    if not diffs:
+    # A 別表-only amendment changes no article, so diffs is empty while
+    # table_changes is not; that is a change, not "no changes".
+    if not diffs and not compute_table_changes(
+        before_data["law_full_text"], after_data["law_full_text"]
+    ):
         # Nothing to show or to ground a summary in: no diff page, and the
         # timeline leaves the revision unlinked.
         out_path.unlink(missing_ok=True)
@@ -617,6 +831,8 @@ def main():
         f"Stats (本則): +{stats['added']} added, ~{stats['modified']} modified, "
         f"-{stats['deleted']} deleted / 附則: {stats['suppl']}"
     )
+    for t in output.get("table_changes", []):
+        print(f"Table {t['location']}: +{len(t['cells_added'])} / -{len(t['cells_removed'])} cells")
 
 
 if __name__ == "__main__":
