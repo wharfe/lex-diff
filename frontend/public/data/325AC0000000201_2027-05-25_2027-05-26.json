@@ -364,7 +364,7 @@
     }
   ],
   "pending": {
-    "generated_on": "2026-10-12",
+    "generated_on": "2026-12-01",
     "revisions": [
       {
         "law_revision_id": "325AC0000000201_20270526_508AC0000000023",
@@ -375,14 +375,6 @@
       }
     ],
     "unenforced_before": [
-      {
-        "law_revision_id": "325AC0000000201_20261126_508AC0000000023",
-        "amendment_law_title": "都市再生特別措置法等の一部を改正する法律",
-        "amendment_law_num": "令和八年法律第二十三号",
-        "enforcement_comment": "公布の日から起算して六月を超えない範囲内において政令で定める日",
-        "scheduled_enforcement_date": "2026-11-26",
-        "enforcement_date": "2026-11-26"
-      },
       {
         "law_revision_id": "325AC0000000201_20270122_508AC0000000065",
         "amendment_law_title": "下水道法等の一部を改正する法律",
