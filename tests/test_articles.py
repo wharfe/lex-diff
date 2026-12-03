@@ -316,6 +316,51 @@ def test_every_abolished_penalty_spelling_is_checked(term):
     assert articles.summary_is_safe(f"{term}に処する", "拘禁刑に処する") is False
 
 
+# --- #48: a citation of the word elsewhere in the body must not ground it ---
+
+
+def test_an_unrelated_mention_in_todays_text_does_not_ground_a_present_tense_penalty():
+    # The penalty is 拘禁刑; 懲役 is only quoted in a disqualification clause.
+    # A substring check found 懲役 in the body and let the note through.
+    body = (
+        "三年以下の拘禁刑に処する。"
+        "刑法等の一部を改正する法律による改正前の懲役の刑に処せられた者についても、同様とする。"
+    )
+    assert articles.summary_is_safe("違反すると3年以下の懲役に処される", body) is False
+
+
+def test_todays_text_without_kokinkei_still_cannot_ground_a_present_tense_penalty():
+    # Today's text is post-merger whatever it says; a 懲役 left in it (a
+    # transitional citation) is never the penalty it imposes now.
+    body = "旧法の規定により懲役の刑に処せられた者は、この法律の免許を受けることができない。"
+    assert articles.summary_is_safe("違反すると懲役に処される", body) is False
+
+
+def test_a_note_describing_the_rename_passes_where_the_body_says_only_kokinkei():
+    assert articles.summary_is_safe("罰則が懲役から拘禁刑に変わった", "三年以下の拘禁刑に処する") is True
+
+
+def test_a_rename_sentence_does_not_license_a_present_tense_penalty_in_another():
+    summary = "懲役から拘禁刑に変わった。違反すると3年以下の懲役になる。"
+    body = "三年以下の拘禁刑に処する。改正前の懲役の刑に処せられた者も同様とする。"
+    assert articles.summary_is_safe(summary, body) is False
+
+
+def test_a_historical_text_that_imposes_the_penalty_still_grounds_it():
+    # A history card dated before 2025-06-01: 懲役 was the law then.
+    assert (
+        articles.summary_is_safe(
+            "3年以下の懲役に処する", "三年以下の懲役又は五十万円以下の罰金", historical=True
+        )
+        is True
+    )
+
+
+def test_a_historical_text_that_already_says_kokinkei_does_not_ground_the_old_name():
+    body = "三年以下の拘禁刑に処する。改正前の懲役の刑に処せられた者も同様とする。"
+    assert articles.summary_is_safe("3年以下の懲役に処する", body, historical=True) is False
+
+
 def test_texts_do_not_match_when_both_sides_are_empty():
     # A gate must fail closed: diff.py yields [] for a deleted entry's
     # paragraphs_after, and that must never compare equal to anything.
@@ -1124,6 +1169,27 @@ def test_a_repealed_articles_card_summary_is_checked_against_its_former_text():
     change = doc["articles"][0]["changes"][0]
     assert change["summary_basis"] == "before"
     assert change["plain_summary"] == "3年以上の懲役にあたる準強制わいせつの規定"
+
+
+def test_a_card_summary_grounded_only_by_a_citation_in_a_kokinkei_text_is_dropped():
+    # #48 on the card side: the new text says 拘禁刑 and quotes 懲役 only in a
+    # disqualification clause, so the note's 懲役 is not that text's penalty.
+    text = "三年以下の拘禁刑に処する。改正前の懲役の刑に処せられた者も同様とする。"
+    entries = [
+        _entry(
+            "120",
+            paragraphs_after=[{"num": "1", "text": text}],
+            annotation={
+                "plain_summary": "違反すると3年以下の懲役に処される",
+                "change_description": "d",
+                "cross_references": [],
+            },
+        )
+    ]
+    doc = _build(entries, _tree(_article("120", "第百二十条", text=text)))
+    page = doc["articles"][0]
+    assert page["current_summary"] is None
+    assert page["changes"][0]["plain_summary"] == ""
 
 
 # --- the lossy [表] marker must not be read as agreement ---
