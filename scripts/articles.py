@@ -434,6 +434,9 @@ CURRENT_STATUSES = frozenset({"present"}) | TOMBSTONE_STATUSES
 # 禁固 is the newspaper spelling and 禁こ the kana one; a list holding only 禁錮
 # lets the same claim through in a different dress.
 ABOLISHED_PENALTIES = {"懲役", "禁錮", "禁固", "禁こ"}
+# What they were merged into on 2025-06-01.
+KOKINKEI = "拘禁刑"
+_SENTENCE_END = re.compile(r"[。！？!?\n]")
 
 
 # diff.py renders every TableStruct as this one fixed string, so two different
@@ -500,19 +503,39 @@ def _card_summary(change: dict) -> str:
         else change["paragraphs_after"]
     )
     body = "".join(p.get("text", "") for p in basis)
-    return summary if summary_is_safe(summary, body) else ""
+    return summary if summary_is_safe(summary, body, historical=True) else ""
 
 
-def summary_is_safe(summary: str, current_text: str) -> bool:
+def summary_is_safe(summary: str, text: str, *, historical: bool = False) -> bool:
     """False when prose names a penalty the article no longer carries.
 
     The 2025-06-01 merger into 拘禁刑 is the case this exists for: a note
     written before it says 懲役 in the present tense, and printing that beside a
     body that says 拘禁刑 is the accident CLAUDE.md records, in a new place.
+
+    Judged per sentence of the note. A sentence naming an abolished penalty is
+    safe when it also names 拘禁刑 -- it describes the rename (「懲役から拘禁刑に
+    変わった」), which is true of any text. Otherwise the word has to be the
+    text's own penalty, and the body containing the word anywhere is not
+    evidence of that (#48): a post-merger body still quotes 懲役 in
+    disqualification clauses and transitional citations. So:
+      - today's text (the default) never grounds it -- whatever today's text
+        says, 懲役 is not a penalty it imposes now;
+      - a dated history card's text (`historical`) grounds it only when it
+        carries the word and does not already say 拘禁刑, i.e. it predates the
+        merger by its own content. A post-merger card text that cites 懲役 and
+        never names 拘禁刑 still passes. Closing that needs the card's dates,
+        not its text, and is left open (no shipped card has that shape).
     """
-    return not any(
-        term in summary and term not in current_text for term in ABOLISHED_PENALTIES
-    )
+    for sentence in _SENTENCE_END.split(summary):
+        named = [term for term in ABOLISHED_PENALTIES if term in sentence]
+        if not named or KOKINKEI in sentence:
+            continue
+        if not historical or KOKINKEI in text:
+            return False
+        if any(term not in text for term in named):
+            return False
+    return True
 
 
 def build_alias_table(pages: dict[str, dict]) -> dict[str, str]:
