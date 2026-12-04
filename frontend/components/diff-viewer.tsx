@@ -223,7 +223,10 @@ export function DiffViewer({
                 diff={diff}
                 lawId={lawId}
                 articleSlugs={articleSlugs}
-                defaultExpanded={false}
+                // With no 本則 change the 附則 is the whole amendment (労基法
+                // 附則第138条), so don't hide it. Whether a 附則 is only 施行期日
+                // can't be told mechanically; an empty 本則 is the proxy (#13).
+                defaultExpanded={main.length === 0}
               />
             ))}
           </div>
