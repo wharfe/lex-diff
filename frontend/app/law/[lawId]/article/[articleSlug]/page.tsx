@@ -6,6 +6,7 @@ import { ArticleText, FormerArticleText } from "@/components/article-text";
 import { ArticleHistory } from "@/components/article-history";
 import { ArticleLatestChange } from "@/components/article-latest-change";
 import { ArticleLinks } from "@/components/article-links";
+import { ArticleDiffTracking } from "@/components/article-diff-tracking";
 import { BreadcrumbJsonLd } from "@/components/breadcrumb-jsonld";
 import { jpDate } from "@/lib/format";
 
@@ -90,7 +91,7 @@ export default async function ArticlePageRoute({
   );
 
   return (
-    <div className="flex flex-col gap-6">
+    <ArticleDiffTracking lawId={lawId} articleSlug={articleSlug} className="flex flex-col gap-6">
       <BreadcrumbJsonLd
         items={[
           { name: "lexdiff", url: "https://lexdiff.com" },
@@ -142,12 +143,15 @@ export default async function ArticlePageRoute({
 
       {article.former && <FormerArticleText former={article.former} />}
 
-      <ArticleHistory changes={article.changes} anchor={article.article_num} />
+      {/* Marks the history cards' /diff links as such for diff_link_click. */}
+      <div data-article-history="">
+        <ArticleHistory changes={article.changes} anchor={article.article_num} />
+      </div>
       <ArticleLinks lawId={lawId} related={article.related_articles} />
 
       <Link href={`/law/${lawId}`} className="text-[var(--diff-hunk-text)]">
         {data.law_title}の改正履歴をすべて見る →
       </Link>
-    </div>
+    </ArticleDiffTracking>
   );
 }
