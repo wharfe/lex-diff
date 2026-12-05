@@ -30,7 +30,10 @@ export function ArticleLatestChange({
         {jpDate(asof)}時点のこの条文の本文は、{jpDate(change.enforcement_date)}
         施行の改正で今の形になりました。
       </p>
-      <div className="border border-[var(--border)] rounded-lg overflow-hidden py-1">
+      <div
+        data-diff-block=""
+        className="border border-[var(--border)] rounded-lg overflow-hidden py-1"
+      >
         {articleDiffRows(entry.diff, entry.lines_after.length).map((row, i) =>
           row.kind === "gap" ? <DiffGap key={i} /> : <DiffLine key={i} line={row.line} />,
         )}
