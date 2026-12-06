@@ -227,3 +227,23 @@ def test_prompt_does_not_call_an_excerpt_with_gaps_the_whole_article():
     assert "上に挙げた条文が、この改正の根拠のすべてです。" not in prompt
     assert "変更のない部分を省いた" in prompt
     assert "根拠の一部" not in prompt, "変更行は全部あるのに一部と言っている"
+
+
+def test_trim_note_is_not_preceded_by_a_second_gap_marker():
+    lines = [f"項{i}" for i in range(EXCERPT_MAX_LINES + 10)]
+    _, a = changed_excerpt(entry(lines, list(lines)))
+    assert not a.endswith("…\n" + EXCERPT_TRIMMED_NOTE), "「…」が注記と二重になっている"
+
+
+def test_losing_only_context_does_not_claim_missing_changes():
+    """30 isolated changes fit in the budget with only part of their context;
+    every change is shown, so the note "ここに無い変更もある" would be false."""
+    n = EXCERPT_MAX_LINES * 6
+    before = [f"項{i}" for i in range(n)]
+    after = list(before)
+    for t in range(3, n, 12):
+        after[t] = f"改{t}"
+    _, a = changed_excerpt(entry(before, after))
+    assert EXCERPT_TRIMMED_NOTE not in a
+    prompt = build_pr_summary_prompt(pr_data([diff_entry(before, after)]))
+    assert "根拠の一部" not in prompt and "変更のない部分を省いた" in prompt

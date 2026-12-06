@@ -80,7 +80,8 @@ def _allocate(sizes: list[int], budget: int) -> list[int]:
 
 
 def _select(n_lines: int, cores: list[range]) -> tuple[list[int], bool]:
-    """Line indices to show for one side, and whether anything was left out.
+    """Line indices to show for one side, and whether it is trimmed: a changed
+    line was left out, or (no change at all) the side was cut to its head.
 
     Changed lines come first: when they fit, every one is kept and the rest of
     the budget goes to context, nearest lines first. When they do not fit, the
@@ -119,12 +120,14 @@ def _select(n_lines: int, cores: list[range]) -> tuple[list[int], bool]:
 
     ordered = sorted(wanted, key=lambda i: (distance(i), i))
     picked_set |= set(ordered[:budget])
-    return sorted(picked_set), len(ordered) > budget
+    # every changed line is here, so nothing counts as trimmed even if some
+    # context did not fit: the note would claim changes that are not missing
+    return sorted(picked_set), False
 
 
 def _excerpt(entry: dict) -> tuple[str, str, bool, bool]:
-    """changed_excerpt() plus two flags: whether a changed or context line was
-    left out (trimmed), and whether any line at all was (omitted)."""
+    """changed_excerpt() plus two flags: trimmed (see _select — a changed line
+    was left out) and omitted (any line at all was)."""
     before, after = entry["lines_before"], entry["lines_after"]
     if not before and not after:
         return "(なし)", "(なし)", False, False
@@ -154,10 +157,10 @@ def _excerpt(entry: dict) -> tuple[str, str, bool, bool]:
                 out.append("…")
             out.append(lines[i])
             prev = i
-        if chosen[-1] < len(lines) - 1:
-            out.append("…")
         if trimmed:
-            out.append(EXCERPT_TRIMMED_NOTE)
+            out.append(EXCERPT_TRIMMED_NOTE)  # starts with "…" itself
+        elif chosen[-1] < len(lines) - 1:
+            out.append("…")
         return "\n".join(out), trimmed, True
 
     b, tb, ob = render(before, cores_b)
