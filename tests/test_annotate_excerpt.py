@@ -10,7 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 
-from annotate import EXCERPT_MAX_LINES, build_pr_summary_prompt, changed_excerpt
+from annotate import EXCERPT_MAX_LINES, changed_excerpt
+from annotate import EXCERPT_TRIMMED_NOTE, build_pr_summary_prompt
 
 
 def entry(before, after):
@@ -131,8 +132,9 @@ def test_many_scattered_changes_keep_changed_lines_over_context():
         after[t] = f"改{t}"
 
     _, a = changed_excerpt(entry(before, after))
+    shown = a.split("\n")
     for t in targets:
-        assert f"改{t}" in a, f"改{t} が落ちている"
+        assert f"改{t}" in shown, f"改{t} が落ちている"
 
 
 def test_pr_summary_prompt_drops_the_whole_evidence_claim_when_trimmed():
@@ -145,3 +147,40 @@ def test_pr_summary_prompt_drops_the_whole_evidence_claim_when_trimmed():
 
     whole = build_pr_summary_prompt(pr_data([diff_entry(["第一項"], ["第一項（改正後）"])]))
     assert "上に挙げた条文が、この改正の根拠のすべてです。" in whole
+
+
+def test_changed_lines_within_budget_are_all_kept_before_any_context():
+    """Gate3 (codex): 50 changed lines in one block plus 10 isolated one-line
+    changes is exactly the budget, so no changed line may be dropped — context
+    is what gives way."""
+    n = EXCERPT_MAX_LINES * 4
+    before = [f"項{i}" for i in range(n)]
+    after = list(before)
+    for i in range(10, 60):
+        after[i] = f"改{i}"
+    singles = [100 + 12 * k for k in range(10)]
+    for t in singles:
+        after[t] = f"改{t}"
+
+    _, a = changed_excerpt(entry(before, after))
+    for i in list(range(10, 60)) + singles:
+        assert f"改{i}" in a.split("\n"), f"改{i} が落ちている"
+
+
+def test_law_text_quoting_the_trim_note_does_not_weaken_the_prompt():
+    """Gate3 (codex): trimming is reported structurally, not by searching the
+    rendered text for the note."""
+    prompt = build_pr_summary_prompt(pr_data([
+        diff_entry(["第一項"], [EXCERPT_TRIMMED_NOTE])
+    ]))
+    assert "上に挙げた条文が、この改正の根拠のすべてです。" in prompt
+
+
+def test_long_unchanged_side_is_marked_partial():
+    """A long article with no change at all still loses its tail to the cap;
+    the old code dropped it silently and the prompt called it the whole."""
+    lines = [f"項{i}" for i in range(EXCERPT_MAX_LINES + 10)]
+    b, a = changed_excerpt(entry(lines, list(lines)))
+    assert a.endswith(EXCERPT_TRIMMED_NOTE)
+    prompt = build_pr_summary_prompt(pr_data([diff_entry(lines, list(lines))]))
+    assert "根拠のすべて" not in prompt
