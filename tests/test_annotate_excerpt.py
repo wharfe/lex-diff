@@ -200,3 +200,30 @@ def test_budget_is_not_spent_on_empty_chunks():
     shown = b.split("\n")
     assert "旧0" in shown and "旧99" in shown, "置換した塊の両端が落ちている"
     assert sum(1 for s in shown if s.startswith("旧")) == EXCERPT_MAX_LINES
+
+
+# --- unchanged lines left out of a long article (follow-up to #11) ----------
+
+
+def test_omitted_head_and_tail_are_marked():
+    """Leaving out the start or end of an article used to show no marker, so
+    the model could not see that anything was missing."""
+    before = [f"項{i}" for i in range(EXCERPT_MAX_LINES + 40)]
+    after = list(before)
+    after[50] = "改正された項"
+
+    b, a = changed_excerpt(entry(before, after))
+    for side in (b, a):
+        lines = side.split("\n")
+        assert lines[0] == "…" and lines[-1] == "…", side
+
+
+def test_prompt_does_not_call_an_excerpt_with_gaps_the_whole_article():
+    before = [f"項{i}" for i in range(EXCERPT_MAX_LINES + 40)]
+    after = list(before)
+    after[50] = "改正された項"
+
+    prompt = build_pr_summary_prompt(pr_data([diff_entry(before, after)]))
+    assert "上に挙げた条文が、この改正の根拠のすべてです。" not in prompt
+    assert "変更のない部分を省いた" in prompt
+    assert "根拠の一部" not in prompt, "変更行は全部あるのに一部と言っている"

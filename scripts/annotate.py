@@ -122,11 +122,12 @@ def _select(n_lines: int, cores: list[range]) -> tuple[list[int], bool]:
     return sorted(picked_set), len(ordered) > budget
 
 
-def _excerpt(entry: dict) -> tuple[str, str, bool]:
-    """changed_excerpt() plus whether either side was trimmed."""
+def _excerpt(entry: dict) -> tuple[str, str, bool, bool]:
+    """changed_excerpt() plus two flags: whether a changed or context line was
+    left out (trimmed), and whether any line at all was (omitted)."""
     before, after = entry["lines_before"], entry["lines_after"]
     if not before and not after:
-        return "(なし)", "(なし)", False
+        return "(なし)", "(なし)", False, False
 
     cores_b: list[range] = []
     cores_a: list[range] = []
@@ -138,25 +139,30 @@ def _excerpt(entry: dict) -> tuple[str, str, bool]:
         cores_b.append(range(i1, i2))
         cores_a.append(range(j1, j2))
 
-    def render(lines: list[str], cores: list[range]) -> tuple[str, bool]:
+    def render(lines: list[str], cores: list[range]) -> tuple[str, bool, bool]:
         if not lines:
-            return "(なし)", False
+            return "(なし)", False, False
         chosen, trimmed = _select(len(lines), cores)
-        if not trimmed and len(chosen) == len(lines):
-            return "\n".join(lines), False
-        out, prev = [], None
+        if len(chosen) == len(lines):
+            return "\n".join(lines), False, False
+        # A gap at the start or end is marked like one in the middle: without
+        # it the model cannot tell that the article goes on.
+        out = ["…"] if chosen[0] > 0 else []
+        prev = None
         for i in chosen:
             if prev is not None and i != prev + 1:
                 out.append("…")
             out.append(lines[i])
             prev = i
+        if chosen[-1] < len(lines) - 1:
+            out.append("…")
         if trimmed:
             out.append(EXCERPT_TRIMMED_NOTE)
-        return "\n".join(out), trimmed
+        return "\n".join(out), trimmed, True
 
-    b, tb = render(before, cores_b)
-    a, ta = render(after, cores_a)
-    return b, a, tb or ta
+    b, tb, ob = render(before, cores_b)
+    a, ta, oa = render(after, cores_a)
+    return b, a, tb or ta, ob or oa
 
 
 def changed_excerpt(entry: dict) -> tuple[str, str]:
@@ -175,7 +181,7 @@ def changed_excerpt(entry: dict) -> tuple[str, str]:
     _excerpt's flag, never by searching the text for the note, which an article
     could quote.
     """
-    b, a, _ = _excerpt(entry)
+    b, a, _, _ = _excerpt(entry)
     return b, a
 
 
@@ -189,6 +195,7 @@ def build_pr_summary_prompt(data: dict) -> str:
     # labelled, and an empty grounds list is a hard error.
     changed_articles = []
     any_trimmed = False
+    any_omitted = False
     for d in data["diffs"]:
         title = d.get("title_after") or d.get("title_before") or ""
         change_type = {"added": "追加", "modified": "変更", "deleted": "削除"}[d["type"]]
@@ -197,8 +204,9 @@ def build_pr_summary_prompt(data: dict) -> str:
         # the amended sentence sits further down, a head-slice hands the model
         # an unchanged excerpt while the prompt below calls it "the whole of
         # the evidence" — which is an invitation to fill the gap from memory.
-        before_text, after_text, trimmed = _excerpt(d)
+        before_text, after_text, trimmed, omitted = _excerpt(d)
         any_trimmed = any_trimmed or trimmed
+        any_omitted = any_omitted or omitted
 
         if d.get("is_suppl"):
             where = f"附則（改正法 {d.get('amend_law_num') or '制定時'}）"
@@ -237,17 +245,25 @@ def build_pr_summary_prompt(data: dict) -> str:
             + "。どの変更がどの法令によるものかは、この差分からは分かりません。"
             "個々の変更を特定の法令に帰属させないでください。"
         )
-    # Only a trimmed excerpt changes this sentence, so an untrimmed prompt stays
-    # byte-identical. Calling a trimmed excerpt "the whole of the evidence"
-    # contradicted the note at its end (#11). PROMPT_VERSION is not bumped for
-    # this: it keys only the per-article annotation cache (fingerprint), and
-    # those prompts send the full text, never this excerpt.
-    evidence_claim = (
-        "上に挙げた条文は、この改正の根拠の一部です（「…」の箇所は省略しています）。"
-        "省略された部分の内容を推測せず、"
-        if any_trimmed
-        else "上に挙げた条文が、この改正の根拠のすべてです。"
-    )
+    # The sentence says only as much as the excerpts support (#11): a trimmed
+    # excerpt lost changed lines, so it is "part of the evidence"; one that
+    # left out only unchanged lines still has every change, but its gaps must
+    # not be filled from memory. Only a prompt whose articles are all sent
+    # whole keeps the original wording. PROMPT_VERSION is not bumped for this:
+    # it keys only the per-article annotation cache (fingerprint), and those
+    # prompts send the full text, never this excerpt.
+    if any_trimmed:
+        evidence_claim = (
+            "上に挙げた条文は、この改正の根拠の一部です（「…」の箇所は省略しています）。"
+            "省略された部分の内容を推測せず、"
+        )
+    elif any_omitted:
+        evidence_claim = (
+            "上に挙げた変更箇所が、この改正の根拠のすべてです。"
+            "「…」は変更のない部分を省いた箇所で、その内容を推測で補わないでください。"
+        )
+    else:
+        evidence_claim = "上に挙げた条文が、この改正の根拠のすべてです。"
 
     return f"""あなたは日本の法律の専門家であり、法律の改正内容を一般市民にわかりやすく説明する役割を担っています。
 
