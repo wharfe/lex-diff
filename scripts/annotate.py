@@ -178,11 +178,11 @@ def changed_excerpt(entry: dict) -> tuple[str, str]:
 
     A side longer than EXCERPT_MAX_LINES is cut to the changed lines plus
     EXCERPT_CONTEXT lines around each (see _select for how the budget is shared
-    when even that does not fit). A side that leaves out a changed or context
-    line ends with EXCERPT_TRIMMED_NOTE, and build_pr_summary_prompt then stops
-    calling the excerpts the whole of the evidence — it learns that from
-    _excerpt's flag, never by searching the text for the note, which an article
-    could quote.
+    when even that does not fit). Every gap, including one at the start or end,
+    is marked "…". A side that leaves out a changed line ends with
+    EXCERPT_TRIMMED_NOTE instead. build_pr_summary_prompt words its claim about
+    the evidence from _excerpt's flags, never by searching the text for the
+    note, which an article could quote.
     """
     b, a, _, _ = _excerpt(entry)
     return b, a
