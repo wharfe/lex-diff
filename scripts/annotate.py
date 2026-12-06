@@ -44,6 +44,119 @@ def load_env():
 
 EXCERPT_CONTEXT = 2
 EXCERPT_MAX_LINES = 60
+EXCERPT_TRIMMED_NOTE = "…（変更箇所が多いため一部のみ。ここに無い変更もある）"
+
+
+def _allocate(sizes: list[int], budget: int) -> list[int]:
+    """Split ``budget`` lines across chunks by water-filling.
+
+    Small chunks are kept whole and the rest share what is left evenly, so one
+    large early block can no longer consume the whole budget (#11). A line left
+    over after the even split goes to the larger chunk, then the earlier one.
+    """
+    alloc = [0] * len(sizes)
+    remaining = budget
+    # an empty chunk (a pure insertion seen from the other side) has nothing
+    # to show, so it must not take a share of the budget
+    open_ = [k for k in range(len(sizes)) if sizes[k] > 0]
+    while open_ and remaining > 0:
+        share = remaining // len(open_)
+        if share == 0:
+            break
+        done = [k for k in open_ if sizes[k] - alloc[k] <= share]
+        if done:
+            for k in done:
+                remaining -= sizes[k] - alloc[k]
+                alloc[k] = sizes[k]
+            open_ = [k for k in open_ if k not in done]
+            continue
+        for k in open_:
+            alloc[k] += share
+        remaining -= share * len(open_)
+        break
+    for k in sorted(open_, key=lambda k: (-sizes[k], k))[:remaining]:
+        alloc[k] += 1
+    return alloc
+
+
+def _select(n_lines: int, cores: list[range]) -> tuple[list[int], bool]:
+    """Line indices to show for one side, and whether anything was left out.
+
+    Changed lines come first: when they fit, every one is kept and the rest of
+    the budget goes to context, nearest lines first. When they do not fit, the
+    budget is shared between the changes (_allocate) and each keeps both ends
+    of its changed lines, with no context — so a whole-article replacement
+    keeps its tail, and a large early block no longer crowds out later changes
+    (#11).
+    """
+    if n_lines <= EXCERPT_MAX_LINES:
+        return list(range(n_lines)), False
+    if not cores:
+        # nothing changed at all: show the head, but say it is partial
+        return list(range(EXCERPT_MAX_LINES)), True
+    core_total = sum(len(c) for c in cores)
+    if core_total > EXCERPT_MAX_LINES:
+        picked: list[int] = []
+        for core, n in zip(cores, _allocate([len(c) for c in cores], EXCERPT_MAX_LINES)):
+            head = (n + 1) // 2
+            picked += list(core)[:head] + list(core)[len(core) - (n - head):]
+        return sorted(picked), True
+
+    picked_set = {i for c in cores for i in c}
+    wanted: set[int] = set()
+    for c in cores:
+        lo, hi = c.start, c.stop
+        wanted |= set(range(max(0, lo - EXCERPT_CONTEXT), lo))
+        wanted |= set(range(hi, min(n_lines, hi + EXCERPT_CONTEXT)))
+    wanted -= picked_set
+    budget = EXCERPT_MAX_LINES - len(picked_set)
+
+    def distance(i: int) -> int:
+        return min(
+            (c.start - i if i < c.start else i - c.stop + 1)
+            for c in cores
+        )
+
+    ordered = sorted(wanted, key=lambda i: (distance(i), i))
+    picked_set |= set(ordered[:budget])
+    return sorted(picked_set), len(ordered) > budget
+
+
+def _excerpt(entry: dict) -> tuple[str, str, bool]:
+    """changed_excerpt() plus whether either side was trimmed."""
+    before, after = entry["lines_before"], entry["lines_after"]
+    if not before and not after:
+        return "(なし)", "(なし)", False
+
+    cores_b: list[range] = []
+    cores_a: list[range] = []
+    for tag, i1, i2, j1, j2 in SequenceMatcher(
+        a=before, b=after, autojunk=False
+    ).get_opcodes():
+        if tag == "equal":
+            continue
+        cores_b.append(range(i1, i2))
+        cores_a.append(range(j1, j2))
+
+    def render(lines: list[str], cores: list[range]) -> tuple[str, bool]:
+        if not lines:
+            return "(なし)", False
+        chosen, trimmed = _select(len(lines), cores)
+        if not trimmed and len(chosen) == len(lines):
+            return "\n".join(lines), False
+        out, prev = [], None
+        for i in chosen:
+            if prev is not None and i != prev + 1:
+                out.append("…")
+            out.append(lines[i])
+            prev = i
+        if trimmed:
+            out.append(EXCERPT_TRIMMED_NOTE)
+        return "\n".join(out), trimmed
+
+    b, tb = render(before, cores_b)
+    a, ta = render(after, cores_a)
+    return b, a, tb or ta
 
 
 def changed_excerpt(entry: dict) -> tuple[str, str]:
@@ -52,45 +165,18 @@ def changed_excerpt(entry: dict) -> tuple[str, str]:
     Uses SequenceMatcher opcodes rather than matching diff lines by string
     equality: a sentence that appears twice in an article would otherwise mark
     an untouched copy as changed, and a pure insertion has no "-" line at all,
-    so the old side fell back to an excerpt unrelated to the change. When the
-    result still has to be trimmed, the prompt is told so explicitly instead of
-    claiming the excerpt is the whole of the evidence.
+    so the old side fell back to an excerpt unrelated to the change.
+
+    A side longer than EXCERPT_MAX_LINES is cut to the changed lines plus
+    EXCERPT_CONTEXT lines around each (see _select for how the budget is shared
+    when even that does not fit). A side that leaves out a changed or context
+    line ends with EXCERPT_TRIMMED_NOTE, and build_pr_summary_prompt then stops
+    calling the excerpts the whole of the evidence — it learns that from
+    _excerpt's flag, never by searching the text for the note, which an article
+    could quote.
     """
-    before, after = entry["lines_before"], entry["lines_after"]
-    if not before and not after:
-        return "(なし)", "(なし)"
-
-    keep_b: set[int] = set()
-    keep_a: set[int] = set()
-    for tag, i1, i2, j1, j2 in SequenceMatcher(
-        a=before, b=after, autojunk=False
-    ).get_opcodes():
-        if tag == "equal":
-            continue
-        keep_b |= set(range(max(0, i1 - EXCERPT_CONTEXT),
-                            min(len(before), i2 + EXCERPT_CONTEXT)))
-        keep_a |= set(range(max(0, j1 - EXCERPT_CONTEXT),
-                            min(len(after), j2 + EXCERPT_CONTEXT)))
-
-    def render(lines: list[str], keep: set[int]) -> str:
-        if not lines:
-            return "(なし)"
-        if len(lines) <= EXCERPT_MAX_LINES:
-            return "\n".join(lines)
-        chosen = sorted(keep) or list(range(min(len(lines), EXCERPT_MAX_LINES)))
-        trimmed = len(chosen) > EXCERPT_MAX_LINES
-        chosen = chosen[:EXCERPT_MAX_LINES]
-        out, prev = [], None
-        for i in chosen:
-            if prev is not None and i != prev + 1:
-                out.append("…")
-            out.append(lines[i])
-            prev = i
-        if trimmed:
-            out.append("…（変更箇所が多いため一部のみ。ここに無い変更もある）")
-        return "\n".join(out)
-
-    return render(before, keep_b), render(after, keep_a)
+    b, a, _ = _excerpt(entry)
+    return b, a
 
 
 def build_pr_summary_prompt(data: dict) -> str:
@@ -102,6 +188,7 @@ def build_pr_summary_prompt(data: dict) -> str:
     # summary from memory instead of from the diff. 附則 is now included and
     # labelled, and an empty grounds list is a hard error.
     changed_articles = []
+    any_trimmed = False
     for d in data["diffs"]:
         title = d.get("title_after") or d.get("title_before") or ""
         change_type = {"added": "追加", "modified": "変更", "deleted": "削除"}[d["type"]]
@@ -110,7 +197,8 @@ def build_pr_summary_prompt(data: dict) -> str:
         # the amended sentence sits further down, a head-slice hands the model
         # an unchanged excerpt while the prompt below calls it "the whole of
         # the evidence" — which is an invitation to fill the gap from memory.
-        before_text, after_text = changed_excerpt(d)
+        before_text, after_text, trimmed = _excerpt(d)
+        any_trimmed = any_trimmed or trimmed
 
         if d.get("is_suppl"):
             where = f"附則（改正法 {d.get('amend_law_num') or '制定時'}）"
@@ -149,6 +237,17 @@ def build_pr_summary_prompt(data: dict) -> str:
             + "。どの変更がどの法令によるものかは、この差分からは分かりません。"
             "個々の変更を特定の法令に帰属させないでください。"
         )
+    # Only a trimmed excerpt changes this sentence, so an untrimmed prompt stays
+    # byte-identical. Calling a trimmed excerpt "the whole of the evidence"
+    # contradicted the note at its end (#11). PROMPT_VERSION is not bumped for
+    # this: it keys only the per-article annotation cache (fingerprint), and
+    # those prompts send the full text, never this excerpt.
+    evidence_claim = (
+        "上に挙げた条文は、この改正の根拠の一部です（「…」の箇所は省略しています）。"
+        "省略された部分の内容を推測せず、"
+        if any_trimmed
+        else "上に挙げた条文が、この改正の根拠のすべてです。"
+    )
 
     return f"""あなたは日本の法律の専門家であり、法律の改正内容を一般市民にわかりやすく説明する役割を担っています。
 
@@ -162,7 +261,7 @@ def build_pr_summary_prompt(data: dict) -> str:
 ## 前提
 
 {scope_note}
-上に挙げた条文が、この改正の根拠のすべてです。ここに書かれていない数値・期限・
+{evidence_claim}ここに書かれていない数値・期限・
 制度名・因果関係を、記憶や一般知識から補って書かないでください。根拠から言えない
 項目は、短くするか省いてください。
 
