@@ -56,7 +56,9 @@ def _allocate(sizes: list[int], budget: int) -> list[int]:
     """
     alloc = [0] * len(sizes)
     remaining = budget
-    open_ = list(range(len(sizes)))
+    # an empty chunk (a pure insertion seen from the other side) has nothing
+    # to show, so it must not take a share of the budget
+    open_ = [k for k in range(len(sizes)) if sizes[k] > 0]
     while open_ and remaining > 0:
         share = remaining // len(open_)
         if share == 0:

@@ -184,3 +184,19 @@ def test_long_unchanged_side_is_marked_partial():
     assert a.endswith(EXCERPT_TRIMMED_NOTE)
     prompt = build_pr_summary_prompt(pr_data([diff_entry(lines, list(lines))]))
     assert "根拠のすべて" not in prompt
+
+
+def test_budget_is_not_spent_on_empty_chunks():
+    """Gate3 re-review: with more than 60 opcodes, pure insertions are empty
+    chunks on the old side; handing them budget left the old side with one line."""
+    before = [f"旧{i}" for i in range(100)] + [f"項{i}" for i in range(100)]
+    after = [f"新{i}" for i in range(100)]
+    for i in range(100):
+        after.append(f"項{i}")
+        if i < 70:
+            after.append(f"挿{i}")
+
+    b, _ = changed_excerpt(entry(before, after))
+    shown = b.split("\n")
+    assert "旧0" in shown and "旧99" in shown, "置換した塊の両端が落ちている"
+    assert sum(1 for s in shown if s.startswith("旧")) == EXCERPT_MAX_LINES
