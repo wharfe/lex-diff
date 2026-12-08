@@ -9,6 +9,7 @@ import {
   previewDiff,
 } from "@/lib/data";
 import { LIFE_THEMES } from "@/lib/life-themes";
+import { mainTableCount } from "@/lib/table-changes";
 import { Icon } from "@/components/icon";
 import {
   PENDING_SECTION_INTRO,
@@ -189,7 +190,9 @@ export default function Home() {
                                 </span>
                               )}
                               {c.total === 0 && (
-                                <span className="opacity-40">附則のみ</span>
+                                <span className="opacity-40">
+                                  {mainTableCount(data) > 0 ? "表の変更" : "附則のみ"}
+                                </span>
                               )}
                             </>
                           );

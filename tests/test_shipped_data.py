@@ -447,6 +447,8 @@ def _eligible(tl: dict, diff_id: str) -> bool:
         "pending" not in data
         and data["stats"]["main"] > 0
         and diff_id not in SHIPPED_WITH_TABLE_CHANGES
+        # Written by diff.py since #28; explainer.py skips it (raw_tables_changed).
+        and "table_changes" not in data
         and bool(data.get("pr_summary"))
         and not commented
     )

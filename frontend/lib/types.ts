@@ -96,8 +96,9 @@ export interface LawDiffData {
   proposer?: Proposer;
   /** Present only on diffs built by pending.py (no AI prose). */
   pending?: PendingInfo;
-  /** Present only when a table changed (diff.py --include-tables). Not shown
-   *  on any page yet; 条文中の表 also appear as ｜cell｜ lines in `diffs`. */
+  /** Present only when a table changed. Entries outside the article cards
+   *  (別表 above all) are rendered by the diff page (lib/table-changes.ts);
+   *  an article's own table is also ｜cell｜ lines of that article in `diffs`. */
   table_changes?: TableChange[];
 }
 

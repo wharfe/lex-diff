@@ -247,14 +247,16 @@ def _run_diff(tmp_path, monkeypatch, before, after, revisions):
     return out / "L_2026-03-31_2026-04-01.json", shipped / "L_2026-03-31_2026-04-01.json"
 
 
-def test_main_withholds_a_pair_whose_table_changed(tmp_path, monkeypatch):
+def test_main_writes_a_pair_whose_table_changed(tmp_path, monkeypatch):
+    # Withheld (exit 3) until #28; the /diff page now renders table_changes.
     out, _ = _run_diff(tmp_path, monkeypatch,
-                       _snapshot("A法", "旧", "旧"), _snapshot("A法", "新", "新"), [])
+                       _snapshot("A法", "旧", "旧"), _snapshot("A法", "新", "新"),
+                       [{"law_revision_id": "r-A法", "amendment_law_title": "A法",
+                         "amendment_enforcement_date": "2026-04-01"}])
     out.write_text("stale")
-    with pytest.raises(SystemExit) as e:
-        diff_mod.main()
-    assert e.value.code == diff_mod.TABLES_CHANGED_EXIT
-    assert not out.exists()
+    diff_mod.main()
+    doc = _json.loads(out.read_text())
+    assert [t["location"] for t in doc["table_changes"]] == ["appdx"]
 
 
 def test_main_names_every_law_of_the_day(tmp_path, monkeypatch):

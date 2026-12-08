@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArticleDiff } from "@/lib/types";
+import { ArticleDiff, TableChange } from "@/lib/types";
 import { DiffLine } from "@/components/diff-line";
 import { PENDING_MAIN_SECTION_NOTE, PENDING_NO_MAIN_CHANGE } from "@/lib/pending";
 
@@ -135,6 +135,47 @@ export function ArticleDiffCard({
   );
 }
 
+/** One table change no article card shows (a 別表, or a table outside any
+ *  article): its -/+ lines, the same rows diff.py writes for an article's own
+ *  table. Title lines of the pooled 別表 are lines of the diff, so a hunk near
+ *  one says which 別表 it is in. */
+function TableChangeCard({ change }: { change: TableChange }) {
+  const [expanded, setExpanded] = useState(true);
+  const label = change.kind === "appdx" ? "別表" : "表";
+  return (
+    <div
+      id={`table-${change.location}`}
+      className="border border-[var(--border)] rounded-lg overflow-hidden scroll-mt-4"
+    >
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="w-full flex items-center gap-2 px-4 py-3 bg-[var(--muted)] hover:bg-[var(--muted)]/80 text-left cursor-pointer"
+      >
+        <span className="text-[13px] opacity-50 shrink-0">
+          {expanded ? "▾" : "▸"}
+        </span>
+        <span className="inline-block rounded-full px-2.5 py-0.5 text-[12px] font-medium bg-[var(--diff-hunk-bg)] text-[var(--diff-hunk-text)]">
+          {label}
+        </span>
+        <span className="font-mono font-medium text-[14px]">{change.title}</span>
+        <span className="text-[13px] font-mono opacity-50 ml-2">
+          {change.cells_added.length > 0 && `+${change.cells_added.length}`}
+          {change.cells_added.length > 0 && change.cells_removed.length > 0 && " / "}
+          {change.cells_removed.length > 0 && `-${change.cells_removed.length}`}
+          {(change.cells_added.length > 0 || change.cells_removed.length > 0) && " セル"}
+        </span>
+      </button>
+      {expanded && (
+        <div className="border-t border-[var(--border)]">
+          {change.diff.map((line, i) => (
+            <DiffLine key={i} line={line} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SectionHeading({
   title,
   note,
@@ -145,16 +186,19 @@ function SectionHeading({
 }: {
   title: string;
   note: string;
-  count: number;
-  unit: string;
+  /** Omitted where a count would mislead (表の改正: 別表 are pooled). */
+  count?: number;
+  unit?: string;
 }) {
   return (
     <div className="flex items-baseline gap-2 flex-wrap">
       <h2 className="text-[15px] font-bold">{title}</h2>
-      <span className="text-[13px] font-mono opacity-40">
-        {count}
-        {unit}
-      </span>
+      {count !== undefined && (
+        <span className="text-[13px] font-mono opacity-40">
+          {count}
+          {unit}
+        </span>
+      )}
       <span className="text-[13px] opacity-50">{note}</span>
     </div>
   );
@@ -165,10 +209,16 @@ export function DiffViewer({
   lawId,
   articleSlugs,
   pending,
+  tables,
+  noMainArticleNote,
 }: {
   /** A pending.py diff: what changes once (if) it takes effect. */
   pending: boolean;
   diffs: ArticleDiff[];
+  /** Table changes no article card shows (lib/table-changes.ts). */
+  tables: TableChange[];
+  /** Says what changed when no 本則 article did (lib/table-changes.ts). */
+  noMainArticleNote: string;
   lawId: string;
   articleSlugs: Record<string, string>;
 }) {
@@ -176,6 +226,11 @@ export function DiffViewer({
   // gets its own section instead of being mixed in as if it were 第1条.
   const main = diffs.filter((d) => !d.is_suppl);
   const suppl = diffs.filter((d) => d.is_suppl);
+  // 本則's 別表 first, then any 附則's: the same order as the sections.
+  const orderedTables = [
+    ...tables.filter((t) => !t.is_suppl),
+    ...tables.filter((t) => t.is_suppl),
+  ];
 
   return (
     <div className="flex flex-col gap-8">
@@ -190,7 +245,7 @@ export function DiffViewer({
           <p className="text-[14px] opacity-60 border border-[var(--border)] rounded-lg px-4 py-3">
             {pending
               ? PENDING_NO_MAIN_CHANGE
-              : "この改正では本則の条文は変わっていません（変更は附則のみ）。"}
+              : `この改正では本則の条文は変わっていません（${noMainArticleNote}）。`}
           </p>
         ) : (
           <div className="flex flex-col gap-5">
@@ -205,6 +260,25 @@ export function DiffViewer({
           </div>
         )}
       </div>
+
+      {orderedTables.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <SectionHeading
+            title="表の改正"
+            // An article's own table is on that article's card above; these
+            // are the rest — 別表 above all, which are often the substance
+            // of the amendment (マイナンバー法).
+            // No count: every 別表 of the 本則 is pooled into one entry, so
+            // 「1件」 would read as one place when 別表第一 and 第二 changed.
+            note="別表など、上の条文の外にある表"
+          />
+          <div className="flex flex-col gap-5">
+            {orderedTables.map((t) => (
+              <TableChangeCard key={t.location} change={t} />
+            ))}
+          </div>
+        </div>
+      )}
 
       {suppl.length > 0 && (
         <div className="flex flex-col gap-3">
