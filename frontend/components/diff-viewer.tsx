@@ -186,16 +186,19 @@ function SectionHeading({
 }: {
   title: string;
   note: string;
-  count: number;
-  unit: string;
+  /** Omitted where a count would mislead (表の改正: 別表 are pooled). */
+  count?: number;
+  unit?: string;
 }) {
   return (
     <div className="flex items-baseline gap-2 flex-wrap">
       <h2 className="text-[15px] font-bold">{title}</h2>
-      <span className="text-[13px] font-mono opacity-40">
-        {count}
-        {unit}
-      </span>
+      {count !== undefined && (
+        <span className="text-[13px] font-mono opacity-40">
+          {count}
+          {unit}
+        </span>
+      )}
       <span className="text-[13px] opacity-50">{note}</span>
     </div>
   );
@@ -265,10 +268,9 @@ export function DiffViewer({
             // An article's own table is on that article's card above; these
             // are the rest — 別表 above all, which are often the substance
             // of the amendment (マイナンバー法).
+            // No count: every 別表 of the 本則 is pooled into one entry, so
+            // 「1件」 would read as one place when 別表第一 and 第二 changed.
             note="別表など、上の条文の外にある表"
-            // Entries, not tables: every 別表 of the 本則 is one entry.
-            count={orderedTables.length}
-            unit="件"
           />
           <div className="flex flex-col gap-5">
             {orderedTables.map((t) => (
