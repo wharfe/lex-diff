@@ -1,11 +1,11 @@
 """Compute structural diff between two versions of a law.
 
 Usage:
-    python scripts/diff.py <law_id> <date_before> <date_after> [--include-tables]
+    python scripts/diff.py <law_id> <date_before> <date_after>
 
-A pair whose tables changed is withheld (exit 3) unless --include-tables is
-given: the JSON then carries table_changes, but 別表 changes are not on any
-page yet, so publishing such a diff is a human call (#56).
+A pair whose tables changed is written like any other: an article's table is
+in its lines as ｜cell｜ rows, and every table change (別表 included) is in
+table_changes, which the /diff page renders (#28).
 
 Example:
     python scripts/diff.py 129AC0000000089 2024-03-31 2024-04-01
@@ -420,10 +420,8 @@ def compute_stats(diffs: list[dict]) -> dict:
     }
 
 
-# Exit status when a table changed: the diff is withheld, not failed.
-TABLES_CHANGED_EXIT = 3
-# Writes such a pair anyway, with table_changes (#54). Not for publishing
-# without a look: 別表 changes are in the JSON only, on no page yet.
+# Wrote a table-changed pair before that became the default (#54). Still
+# accepted so an old command line does not fail; it changes nothing (#28).
 INCLUDE_TABLES_FLAG = "--include-tables"
 
 
@@ -440,9 +438,10 @@ SHIPPED_WITH_TABLE_CHANGES = frozenset({
 def tables_changed(before_tree: dict, after_tree: dict) -> bool:
     """Whether any table differs between the two texts, by its text alone.
 
-    compute_diff only sees the tables inside articles, never 別表 (Appdx*), and
-    no page shows table_changes yet, so such a revision is still withheld by
-    default (#28; main() writes it only with INCLUDE_TABLES_FLAG, #54).
+    compute_diff only sees the tables inside articles, never 別表 (Appdx*), so
+    a diff's article lines alone are not the whole of such a revision; its
+    table_changes are. Callers that ground prose in article lines (explainer)
+    and pending.py, which publishes no table_changes view, still skip it.
     True whenever compute_table_changes lists anything — a table that moves
     to another article, unchanged, is a change there — and also when the
     law's sequence of tables differs, so the withholding is never looser than
@@ -742,7 +741,6 @@ def main():
     if len(args) != 3 or unknown:
         print(__doc__)
         sys.exit(1)
-    include_tables = INCLUDE_TABLES_FLAG in flags
 
     law_id, date_before, date_after = args
 
@@ -781,22 +779,16 @@ def main():
         sys.exit(1)
     print(f"Changed articles: {len(diffs)}")
     out_path = DIFF_DIR / f"{law_id}_{date_before}_{date_after}.json"
-    # A stale file from an earlier run must not survive either refusal below.
-    # Only data/diffs is touched: unpublishing a shipped page is a human call.
-    if (
-        tables_changed(before_data["law_full_text"], after_data["law_full_text"])
-        and not include_tables
-    ):
-        out_path.unlink(missing_ok=True)
-        print(f"TABLES CHANGED — diff withheld (pass {INCLUDE_TABLES_FLAG} to write it).")
-        sys.exit(TABLES_CHANGED_EXIT)
-    # A 別表-only amendment changes no article, so diffs is empty while
-    # table_changes is not; that is a change, not "no changes".
+    # A table change is written, not withheld (#28): the /diff page renders
+    # table_changes. A 別表-only amendment changes no article, so diffs is
+    # empty while table_changes is not; that is a change, not "no changes".
     if not diffs and not compute_table_changes(
         before_data["law_full_text"], after_data["law_full_text"]
     ):
         # Nothing to show or to ground a summary in: no diff page, and the
         # timeline leaves the revision unlinked.
+        # A stale file from an earlier run must not survive. Only data/diffs
+        # is touched: unpublishing a shipped page is a human call.
         out_path.unlink(missing_ok=True)
         shipped = SHIPPED_DIR / out_path.name
         if shipped.exists():

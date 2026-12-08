@@ -10,8 +10,9 @@ table-only amendment looked like no change. Now:
   That is the unit #28's houritsu cross-check measured, so #55 can compare it
   directly against houritsu's +/- <td> lines.
 
-A pair whose tables changed is still withheld by default (exit 3); only
-`--include-tables` writes it, because 別表 changes are not on screen yet.
+A pair whose tables changed used to be withheld by default (exit 3) and
+written only with `--include-tables`; since #28 it is written by default
+(tests/test_diff_tables_default.py) and the flag is a no-op.
 """
 
 import json
@@ -233,7 +234,7 @@ def test_format_paragraph_keeps_the_marker_by_default():
     assert diff.format_paragraph(para) == "規定\n[表]"
 
 
-# --- main(): withheld by default, written with --include-tables ---
+# --- main(): the old flag is still accepted (default: see test_diff_tables_default) ---
 
 def _run_main(monkeypatch, tmp_path, before, after, *flags):
     raw_dir = tmp_path / "raw"
@@ -249,13 +250,6 @@ def _run_main(monkeypatch, tmp_path, before, after, *flags):
     monkeypatch.setattr(sys, "argv", ["diff.py", LAW_ID, BEFORE, AFTER, *flags])
     diff.main()
     return tmp_path / "diffs" / f"{LAW_ID}_{BEFORE}_{AFTER}.json"
-
-
-def test_main_still_withholds_a_table_change_by_default(monkeypatch, tmp_path):
-    with pytest.raises(SystemExit) as exc:
-        _run_main(monkeypatch, tmp_path, *_table_amendment())
-    assert exc.value.code == diff.TABLES_CHANGED_EXIT
-    assert not (tmp_path / "diffs" / f"{LAW_ID}_{BEFORE}_{AFTER}.json").exists()
 
 
 def test_main_writes_table_changes_with_the_flag(monkeypatch, tmp_path):

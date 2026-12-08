@@ -11,6 +11,11 @@ import { PrSummaryCard } from "@/components/pr-summary";
 import { DiffViewer } from "@/components/diff-viewer";
 import { BreadcrumbJsonLd } from "@/components/breadcrumb-jsonld";
 import {
+  mainTableCount,
+  noMainArticleNote,
+  tablesOutsideArticles,
+} from "@/lib/table-changes";
+import {
   isPendingDiff,
   pendingBreadcrumb,
   pendingDescription,
@@ -48,10 +53,15 @@ export async function generateMetadata({
   }
   const title = data.pr_summary?.title || data.revision_after.amendment_law_title;
   const year = data.date_after.slice(0, 4);
+  const mainTables = mainTableCount(data);
+  // A 別表 is part of the 本則 but not an 条, so it is counted apart (#28).
+  const tableSummary = mainTables > 0 ? `別表など表${mainTables}か所` : "";
   const changeSummary =
     mainCount > 0
-      ? `${title}で本則${mainCount}条が変更されました。`
-      : `${title}。本則の条文は変わらず、附則（施行期日・経過措置・特例など）${supplCount}件のみの改正です。`;
+      ? `${title}で本則${mainCount}条${tableSummary ? `と${tableSummary}` : ""}が変更されました。`
+      : mainTables > 0
+        ? `${title}。本則の条文は変わらず、${tableSummary}が変更されました。`
+        : `${title}。本則の条文は変わらず、附則（施行期日・経過措置・特例など）${supplCount}件のみの改正です。`;
   return {
     title: `${data.law_title}【${year}年改正】${title}`,
     description: `${data.law_title}の${year}年改正による新旧条文の差分。${changeSummary}改正前後の条文を並べて確認できます。`,
@@ -103,6 +113,8 @@ export default async function DiffPage({
       <DiffViewer
         pending={isPendingDiff(data)}
         diffs={data.diffs}
+        tables={tablesOutsideArticles(data)}
+        noMainArticleNote={noMainArticleNote(data)}
         lawId={data.law_id}
         articleSlugs={articleSlugs}
       />
