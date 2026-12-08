@@ -266,8 +266,9 @@ export function DiffViewer({
             // are the rest — 別表 above all, which are often the substance
             // of the amendment (マイナンバー法).
             note="別表など、上の条文の外にある表"
+            // Entries, not tables: every 別表 of the 本則 is one entry.
             count={orderedTables.length}
-            unit="か所"
+            unit="件"
           />
           <div className="flex flex-col gap-5">
             {orderedTables.map((t) => (

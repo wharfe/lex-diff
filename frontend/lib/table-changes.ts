@@ -1,17 +1,21 @@
-import { LawDiffData, TableChange } from "./types";
+import type { LawDiffData, TableChange } from "./types";
 
 /** Table changes no article card already shows (#28).
  *
- *  diff.py writes an article's own table as ｜cell｜ lines of that article, so
- *  a table change located at an article that is in `diffs` is already on its
- *  card. Everything else — every 別表 (`appdx`), and a table outside any
- *  article — is shown only through this list. Pure (no fs), so the client
- *  diff viewer can call it too. */
+ *  diff.py writes an Article's own table as ｜cell｜ lines of that article, so
+ *  an `article`-kind change whose article is in `diffs` is already on its
+ *  card. Only that kind: a 附則 block's key (`suppl_…_本文`) is shared by the
+ *  block's card and by its `provision`-kind tables, and a shared key is no
+ *  proof the card holds the table. Everything else — every 別表 (`appdx`),
+ *  any table outside an Article — is shown only through this list. Pure (no
+ *  fs), so the client diff viewer can call it too. */
 export function tablesOutsideArticles(
   data: Pick<LawDiffData, "diffs" | "table_changes">
 ): TableChange[] {
   const shown = new Set(data.diffs.map((d) => d.article_num));
-  return (data.table_changes ?? []).filter((t) => !shown.has(t.location));
+  return (data.table_changes ?? []).filter(
+    (t) => !(t.kind === "article" && shown.has(t.location))
+  );
 }
 
 /** How many of those belong to the 本則 (別表 included), not to a 附則. */

@@ -513,6 +513,19 @@ def refuses_pending(data: dict, today: str) -> str | None:
     return None
 
 
+def refuses_tables(data: dict) -> str | None:
+    """Why this diff must not get a pr_summary yet, or None (#28).
+
+    diff.py now writes a pair whose tables changed, but the pr_summary prompt
+    is built from `diffs` alone: with a 別表 change it would tell the model
+    「変わったのは附則だけ」, or call the article excerpts the whole of the
+    evidence. Refused until table_changes is part of the evidence (#56).
+    """
+    if data.get("table_changes"):
+        return "its tables changed (table_changes), which the prompt does not carry yet"
+    return None
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -530,6 +543,10 @@ def main():
     if reason:
         print(f"ERROR: {diff_path.name} is not annotated: {reason}. "
               "Pending diffs carry no AI prose; publish them with pending.py.")
+        sys.exit(1)
+    reason = refuses_tables(data)
+    if reason:
+        print(f"ERROR: {diff_path.name} is not annotated: {reason} (#56).")
         sys.exit(1)
     client = anthropic.Anthropic()
 

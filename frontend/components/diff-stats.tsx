@@ -34,7 +34,8 @@ export function DiffStats({ data }: { data: LawDiffData }) {
         <span className="text-[var(--diff-del-text)]">-{deleted} 削除</span>
       )}
       {tables.length > 0 && (
-        <span className="text-[var(--diff-hunk-text)]">表 {tables.length} か所</span>
+        // No count: every 別表 is pooled into one entry by diff.py.
+        <span className="text-[var(--diff-hunk-text)]">表の変更あり</span>
       )}
       {supplTotal > 0 && (
         <span className="opacity-50">附則 {supplTotal} 件</span>

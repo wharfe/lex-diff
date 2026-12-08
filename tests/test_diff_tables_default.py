@@ -67,3 +67,26 @@ def test_article_gate_stays_closed_on_a_table_article():
     assert "｜甲｜千円｜" in rows and articles.LOSSY_TABLE_MARKER in marker
     assert not articles.texts_match(
         [{"num": "1", "text": rows}], [{"num": "1", "text": marker}])
+
+
+def test_annotate_refuses_a_diff_with_table_changes():
+    # The pr_summary prompt is built from `diffs` alone; with a 別表 change it
+    # would tell the model 「変わったのは附則だけ」 or call the article excerpts
+    # the whole of the evidence. Refused until table_changes is evidence (#56).
+    import annotate
+    assert annotate.refuses_tables({"table_changes": [{"location": "appdx"}]})
+    assert annotate.refuses_tables({"diffs": []}) is None
+
+
+def test_a_shipped_diff_with_table_changes_is_not_explainer_eligible(tmp_path, monkeypatch):
+    # explainer.py skips such a diff (raw_tables_changed); the shipped-data
+    # check must agree, or CI goes red on correct data once one ships.
+    import test_shipped_data as tsd
+    doc = {"stats": {"main": 3}, "pr_summary": {"title": "t"},
+           "table_changes": [{"location": "appdx"}]}
+    (tmp_path / "L_2026-03-31_2026-04-01.json").write_text(json.dumps(doc))
+    monkeypatch.setattr(tsd, "SHIPPED", tmp_path)
+    assert not tsd._eligible({"timeline": []}, "L_2026-03-31_2026-04-01")
+    del doc["table_changes"]
+    (tmp_path / "L_2026-03-31_2026-04-01.json").write_text(json.dumps(doc))
+    assert tsd._eligible({"timeline": []}, "L_2026-03-31_2026-04-01")
