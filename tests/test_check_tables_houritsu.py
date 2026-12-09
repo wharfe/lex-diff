@@ -348,3 +348,38 @@ def test_a_missing_key_in_the_input_is_exit_2(tmp_path, monkeypatch):
     monkeypatch.setattr(c, "Houritsu", _FakeHouritsu)
     monkeypatch.setattr(c, "load_accepted", lambda: {})
     assert c.main(["--no-fetch", str(bad)]) == 2
+
+
+# --- Gate3 final re-review (codex) --------------------------------------------------
+
+def test_an_appendix_section_ends_at_the_next_heading_of_its_depth():
+    md = ("---\nrevision_id: \"x\"\n---\n## 附　則\n### 別表第一\n別表の行\n"
+          "### 附則第二条\n附則の本文\n")
+    t = c.parse_houritsu(md)
+    assert "別表の行" in t.appdx_outside
+    assert "附則の本文" not in t.appdx_outside
+
+
+def test_changes_inside_and_outside_an_appendix_do_not_cancel():
+    def md(in_appdx, outside):
+        return (f"---\nrevision_id: \"x\"\n---\n## 附　則\n### 別表第一\n{in_appdx}\n"
+                f"### 附則第二条\n{outside}\n")
+    before, after = c.parse_houritsu(md("A", "B")), c.parse_houritsu(md("B", "A"))
+    assert before.appdx_outside != after.appdx_outside
+
+
+def test_unverified_findings_are_printed_whole(monkeypatch, capsys):
+    long_note = "備考　" + "あ" * 300 + "末尾の変更"
+    lines = AFTER.splitlines()
+    at = next(i for i, l in enumerate(lines) if l.startswith("## 別表"))
+    lines.insert(at + 1, long_note)
+    after = "\n".join(lines) + "\n"
+
+    class Fake(_FakeHouritsu):
+        def range_for(self, law_id, day):
+            return BEFORE, after
+
+    monkeypatch.setattr(c, "Houritsu", Fake)
+    monkeypatch.setattr(c, "load_accepted", lambda: {})
+    assert c.main(["--no-fetch", str(FIX / f"{DIFF_ID}.json")]) == 1
+    assert "末尾の変更" in capsys.readouterr().out

@@ -106,16 +106,22 @@ def parse_houritsu(md: str) -> HouritsuTables:
     """
     m = REVISION_RE.search(md.split("\n---", 1)[0]) if md.startswith("---") else None
     out = HouritsuTables(revision_id=m.group(1) if m else None)
-    in_appdx = in_table = False
+    in_table = False
+    appdx_depth: int | None = None  # heading depth of the open appendix section
     row: list[str] | None = None
     for lineno, raw in enumerate(md.splitlines(), 1):
         line = raw.strip()
         heading = HEADING_RE.match(line)
         if not in_table and heading:
-            if APPDX_HEADING_RE.match(heading.group(2)):
-                in_appdx = True
-            elif len(heading.group(1)) <= 2:
-                in_appdx = False
+            depth = len(heading.group(1))
+            # A section ends at the next heading of its depth or shallower,
+            # as Markdown nests: a 附則's ### 別表 is closed by the ### that
+            # follows it, so lines outside it cannot cancel lines inside.
+            if appdx_depth is not None and depth <= appdx_depth:
+                appdx_depth = None
+            if appdx_depth is None and APPDX_HEADING_RE.match(heading.group(2)):
+                appdx_depth = depth
+        in_appdx = appdx_depth is not None
         if line == "<table>":
             if in_table:
                 raise Unreadable(f"line {lineno}: nested <table>")
@@ -456,7 +462,10 @@ def main(argv: list[str] | None = None) -> int:
     for did, v in results:
         print(f"{v.status:<15} {did}")
         for d in v.details:
-            print(f"    {d if len(d) <= DISPLAY_WIDTH else d[:DISPLAY_WIDTH] + '…'}")
+            # An UNVERIFIED finding is printed whole: its acceptance hash is
+            # taken over the whole text, so a human must be able to read it.
+            short = v.status != UNVERIFIED and len(d) > DISPLAY_WIDTH
+            print(f"    {d[:DISPLAY_WIDTH] + '…' if short else d}")
         if v.status == UNVERIFIED:
             print(f"    受け入れるなら {ACCEPTED_PATH.name} に hash {v.accept_hash} と理由を記録")
     counts = Counter(v.status for _, v in results)
