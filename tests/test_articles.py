@@ -1818,3 +1818,14 @@ def test_a_reference_with_any_further_article_or_digit_is_not_linked(ref):
         [{"ref": ref, "article_num": "", "context": ""}], aliases, "306"
     )
     assert resolved[0]["has_page"] is False
+
+
+# codex's third input: 以下 / 以降 / 以後 after an article name the articles
+# that follow it too, so the ref is about several articles.
+@pytest.mark.parametrize("ref", ["第7条以下", "第7条以降", "第七条以後"])
+def test_a_reference_to_an_article_and_those_after_it_is_not_linked(ref):
+    aliases = {"第7条": "7", "第七条": "7"}
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "7", "context": ""}], aliases, "306"
+    )
+    assert resolved[0]["has_page"] is False

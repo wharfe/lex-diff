@@ -646,6 +646,9 @@ def resolve_cross_references(
                 #   is one article: 項 and 号 are not 条.
                 if "条" in rest:
                     break
+                # - 以下 / 以降 / 以後 take in the articles after it as well.
+                if rest.startswith(("以下", "以降", "以後")):
+                    break
                 # - a joint + numeral is a sub-article we have no page for:
                 #   第七百七十八条の四, ノ四 (pre-war), 之4, -4.
                 if rest[:1] in _SUB_ARTICLE_JOINTS and rest[1:2] in _KANJI_DIGITS:
