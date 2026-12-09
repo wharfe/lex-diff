@@ -501,7 +501,11 @@ def _withheld_reason(change: dict) -> str | None:
     rule and its wording already covers the card."""
     if change["description_withheld"]:
         return change["description_withheld"]
-    return "staged_reading" if change.get("staged") else None
+    # Withheld only if there is prose to withhold: a card with none must not
+    # be explained as hidden (it then fails validate_articles as undescribed).
+    has_prose = bool((change.get("change_description") or "").strip()
+                     or change.get("plain_summary") or change.get("cross_references"))
+    return "staged_reading" if change.get("staged") and has_prose else None
 
 
 def _staged_only(change: dict) -> bool:

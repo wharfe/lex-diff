@@ -40,8 +40,9 @@ def test_version_view_reads_main_articles_paragraphs_ranges_and_tombstones():
     view = version_view(tree, "REV")
     assert view["law_revision_id"] == "REV"
     assert view["articles"]["27"] == {"paragraphs": [1, 2, 3], "tombstone": False}
-    # Paragraph@Num missing: numbered by position, as extract_article_body does.
-    assert view["articles"]["27_2"] == {"paragraphs": [1, 2], "tombstone": False}
+    # Paragraph@Num missing: not numbered by position (Gate3 round 2). An
+    # unread number leaves the list empty, so every 項 ref counts as present.
+    assert view["articles"]["27_2"] == {"paragraphs": [], "tombstone": False}
     assert view["articles"]["29"]["tombstone"] is True
     assert view["range_keys"] == ["27:28"]
     assert "27:28" not in view["articles"]
@@ -104,6 +105,15 @@ def test_an_unreadable_paragraph_number_makes_every_paragraph_present():
     # Gate3 (codex): dropping the number that did not parse left max() == 1,
     # so 第二項 read as absent although the unread paragraph may be it.
     tree = make_tree({"27": [("1", "a"), ("1_2", "b")], "69_4": ["c"]})
+    view = version_view(tree, "R")
+    assert ref_present(view, "27", 2) is True
+
+
+def test_a_missing_paragraph_number_makes_every_paragraph_present():
+    # Gate3 (codex, round 2): extract_article_body numbers a Paragraph with no
+    # Num by position, so the missing one slipped past the unreadable check.
+    # Existence reads the raw attribute.
+    tree = make_tree({"27": [(None, "a")], "69_4": ["c"]})
     view = version_view(tree, "R")
     assert ref_present(view, "27", 2) is True
 

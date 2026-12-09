@@ -139,9 +139,15 @@ def version_view(law_full_text: dict, law_revision_id: str) -> dict:
             range_keys.append(num)
             continue
         body = extract_article_body(node)
+        # The raw Paragraph@Num, not extract_article_body's numbers: that
+        # helper numbers a Paragraph with no Num by position, which would hide
+        # an unreadable number from this check (Gate3, round 2).
         paragraphs = []
-        for p in body["paragraphs"]:
-            n = kanji_to_int(p["num"]) if not p["num"].isdigit() else int(p["num"])
+        for child in node.get("children", []) or []:
+            if not (isinstance(child, dict) and child.get("tag") == "Paragraph"):
+                continue
+            raw = ((child.get("attr") or {}).get("Num") or "").strip()
+            n = int(raw) if raw.isdigit() else kanji_to_int(raw)
             if n is None:
                 # One number we cannot read may be the paragraph a ref names:
                 # an empty list makes every paragraph ref count as present.

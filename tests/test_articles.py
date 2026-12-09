@@ -1989,6 +1989,17 @@ def test_today_past_the_period_keeps_its_summary_even_if_the_latest_entry_had_a_
     assert card["cross_references"] == []
 
 
+def test_a_staged_card_with_nothing_to_hide_is_not_called_withheld():
+    # Gate3 (codex, round 2): a card with no prose was labelled 「解説…表示し
+    # ていません」. With nothing taken away, the card is not withheld, and
+    # validate_articles stops it as a change with no description.
+    doc = _build_with([_reading_entry(staged_readings=[NOTE], annotation={})],
+                      _reading_tree(with_target=True), [READING_ENTRY])
+    card = doc["articles"][0]["changes"][0]
+    assert "description_withheld" not in card
+    assert any("no description" in e for e in articles.validate_articles(doc))
+
+
 def test_table_flag_wins_over_staged_reading_on_a_card():
     doc = _build_with([_reading_entry(staged_readings=[NOTE], annotation_withheld="table")],
                       _reading_tree(with_target=True), [])
