@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 import diff
 import fetch
+import readings
 
 JST = ZoneInfo("Asia/Tokyo")
 ROOT = Path(__file__).parent.parent
@@ -125,6 +126,7 @@ def process_law(
     fetch_data: Callable[[str, str], dict],
     today: str,
     shipped_ids: frozenset[str],
+    registry_entries=(),
 ) -> dict:
     """Build every pending diff of one law. Fetches through `fetch_data`, writes nothing.
 
@@ -143,7 +145,7 @@ def process_law(
         diff_id = f"{law_id}_{before_date}_{date}"
         try:
             _process_pair(law_id, date, before_date, diff_id, revs, revisions,
-                          fetch_data, today, shipped_ids, result)
+                          fetch_data, today, shipped_ids, result, registry_entries)
         except (KeyError, TypeError, AttributeError) as e:
             # e-Gov answered, but not in the shape we read: this pair only.
             result["errors"].append(f"{diff_id}: malformed e-Gov response: {e!r}")
@@ -151,7 +153,7 @@ def process_law(
 
 
 def _process_pair(law_id, date, before_date, diff_id, revs, revisions,
-                  fetch_data, today, shipped_ids, result) -> None:
+                  fetch_data, today, shipped_ids, result, registry_entries=()) -> None:
     """One pending date of process_law; appends to `result`."""
     try:
         before = fetch_data(law_id, before_date)
@@ -185,7 +187,8 @@ def _process_pair(law_id, date, before_date, diff_id, revs, revisions,
             result["withheld"].append(diff_id)
         return
     try:
-        doc = diff.build_diff_document(law_id, before_date, date, before, after, revisions)
+        doc = diff.build_diff_document(law_id, before_date, date, before, after, revisions,
+                                       registry_entries=registry_entries)
     except ValueError as e:
         result["errors"].append(f"{diff_id}: {e}")
         return
@@ -287,6 +290,8 @@ def main() -> None:
     law_ids = all_law_ids() if args == ["--all"] else args
 
     today = today_jst()
+    # Loaded once here, never per pair (staged_readings.json, readings.py).
+    registry_entries = readings.load_registry()["entries"]
     fresh: dict[str, dict] = {}
     revision_lists: dict[str, dict] = {}
     shipped: dict[str, dict[str, dict]] = {}
@@ -305,7 +310,7 @@ def main() -> None:
         revision_lists[law_id] = data
         fresh[law_id] = process_law(
             law_id, data["revisions"], fetch.fetch_law_data, today,
-            frozenset(shipped[law_id]))
+            frozenset(shipped[law_id]), registry_entries)
         r = fresh[law_id]
         print(f"  pending diffs: {len(r['published'])}, withheld (tables): {len(r['withheld'])}, "
               f"no change: {len(r['skipped'])}, errors: {len(r['errors'])}")

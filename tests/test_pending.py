@@ -264,3 +264,26 @@ def test_a_malformed_response_is_an_error_for_that_pair_only():
     r = pending.process_law("L", REVS, _fetcher(snaps), TODAY, frozenset())
     assert r["published"] == ["L_2028-06-12_2028-06-13"]
     assert any("L_2027-06-22_2027-06-23" in e for e in r["errors"])
+
+
+def test_process_law_carries_the_registry_to_build_diff_document():
+    # pending.main loads staged_readings.json once and passes the entries down;
+    # a pending diff gets its readings from its own after snapshot.
+    sentence = "この間における第一条の規定の適用については、同条中「第五条の二」とあるのは「第五条」とする。"
+    after = _law("p1", _article("1", "第五条の二の規定による。"))
+    after["law_full_text"]["children"][0]["children"].append(
+        {"tag": "SupplProvision", "attr": {"AmendLawNum": "令和五年六月一六日法律第五三号"},
+         "children": [{"tag": "Article", "attr": {"Num": "2"}, "children": [
+             {"tag": "Paragraph", "attr": {"Num": "1"}, "children": [
+                 {"tag": "ParagraphSentence", "attr": {}, "children": [
+                     {"tag": "Sentence", "attr": {}, "children": [sentence]}]}]}]}]})
+    entry = {"law_id": "L", "article_num": "1", "xs": ["第五条の二"],
+             "refs": [{"label": "第五条の二", "article": "5_2", "paragraph": None}],
+             "suppl": {"amend_law_num": "令和五年六月一六日法律第五三号", "kind": "article", "num": "2"},
+             "sentence": sentence, "law_revision_ids": ["p1"], "confirmed_on": "2026-12-09"}
+    snaps = {"2027-06-22": _law("cur", _article("1", "現行")), "2027-06-23": after}
+    revs = [_rev("cur", "2026-04-01", status="CurrentEnforced"), _rev("p1", "2027-06-23")]
+    r = pending.process_law("L", revs, _fetcher(snaps), TODAY, frozenset(), [entry])
+    doc = r["docs"]["L_2027-06-22_2027-06-23"]
+    main = [d for d in doc["diffs"] if not d.get("is_suppl")]
+    assert len(main[0]["staged_readings"]) == 1
