@@ -419,7 +419,11 @@ def main():
     today = today_jst()
     changes = select_changes(
         timeline["timeline"], today, shipped_pending_ids(), load_diff,
-        lambda d: d in diff.SHIPPED_WITH_TABLE_CHANGES or raw_tables_changed(d),
+        # The diff's own table_changes first: a published table diff is
+        # skipped without needing its raw snapshots (Gate3 code-review, #56).
+        lambda d: (d in diff.SHIPPED_WITH_TABLE_CHANGES
+                   or bool((load_diff(d) or {}).get("table_changes"))
+                   or raw_tables_changed(d)),
     )
     if not changes:
         # No enforced 本則 change to write from: the page shows no explainer

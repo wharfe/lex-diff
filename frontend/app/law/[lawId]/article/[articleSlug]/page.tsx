@@ -137,8 +137,9 @@ export default async function ArticlePageRoute({
             <p className="text-[13px] opacity-70">
               現行本文に対応する解説は未収録です。
               {/* Pointing at the history is false when every card there was
-                  withheld for holding a table (#56). */}
-              {article.changes.some((c) => c.change_description) &&
+                  withheld for holding a table (#56). Keyed on the flag, as
+                  the history card is, not on an empty description. */}
+              {article.changes.some((c) => c.description_withheld !== "table") &&
                 "収録済み改正時点の説明は改正履歴で確認できます。"}
             </p>
           )}

@@ -594,16 +594,13 @@ def test_the_pages_withheld_as_moved_are_exactly_the_known_moves():
 # The flag is recomputed from the shipped lines and table_changes, never read
 # back from itself: a page agreeing with its own flag proves nothing.
 
-def _table_diffs():
-    for p in shipped_diffs():
-        doc = json.loads(p.read_text())
-        if doc.get("table_changes") and "pending" not in doc:
-            yield p, doc
-
-
 def test_a_diff_whose_tables_changed_has_no_pr_summary():
-    for p, d in _table_diffs():
-        assert "pr_summary" not in d, p.name
+    # Also a diff with no table change but an entry holding a table (Gate3).
+    from annotate import withholds_pr_summary
+    for p in shipped_diffs():
+        d = json.loads(p.read_text())
+        if withholds_pr_summary(d):
+            assert "pr_summary" not in d, p.name
 
 
 def test_an_entry_holding_a_table_has_no_note_and_carries_the_flag():

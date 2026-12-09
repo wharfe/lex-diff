@@ -135,8 +135,7 @@ that shape:
   while its 本則 was still pending (公益通報者保護法, days before 12/1). A diff
   says what changed on its own day and nothing more. Skipped: pending entries
   and diffs, diffs with no 本則 change, and diffs whose tables changed
-  (`diff.SHIPPED_WITH_TABLE_CHANGES` for the two shipped before the check;
-  `raw_tables_changed` for the rest). The model writes only per-item prose — an
+  (`raw_tables_changed`; `diff.SHIPPED_WITH_TABLE_CHANGES`, empty since #56). The model writes only per-item prose — an
   intro and FAQ written over the whole law generalised past the items
   (「制度の仕組み自体は大きく変わらない」) — and the page writes the intro and
   the 「{generated_on}時点で施行済み」 note from `frontend/lib/pending.ts`.

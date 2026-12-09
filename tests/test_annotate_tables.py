@@ -41,18 +41,24 @@ def test_an_entry_named_by_table_changes_is_a_table_entry_without_rows():
     assert diff.table_entry_keys(doc) == {"4"}
 
 
-def test_appdx_changed_covers_the_suppl_appdx():
-    assert diff.appdx_changed(_doc([], locations=("appdx",)))
-    assert diff.appdx_changed(_doc([], locations=("suppl_令和六年法律第一号_appdx",)))
-    assert not diff.appdx_changed(_doc([], locations=("4",)))
+def test_the_note_names_what_was_not_handed_over():
+    # Which table changed decides the wording: the law's own 別表, only an
+    # amending law's 附則 別表, or a table with no entry (Gate3 code-review).
+    note = annotate.untold_table_note
+    assert note(_doc([], locations=("appdx",)), set()) == annotate.APPDX_NOTE
+    assert note(_doc([], locations=("suppl_令和六年法律第一号_appdx",)), set()) == annotate.SUPPL_APPDX_NOTE
+    assert note(_doc([], locations=("main",)), set()) == annotate.OTHER_TABLE_NOTE
+    assert note(_doc([], locations=("4",)), {"4"}) == ""
+    assert note({"diffs": []}, set()) == ""
 
 
-def test_the_prompt_says_the_appdx_was_not_handed_over():
+def test_the_prompt_carries_the_note_only_when_given():
     e = _entry("5", after=["第五条", "別表第二に掲げる"])
-    with_note = annotate.build_article_annotation_prompt(e, "法", "", appdx_changed=True)
+    with_note = annotate.build_article_annotation_prompt(e, "法", "", table_note=annotate.APPDX_NOTE)
     without = annotate.build_article_annotation_prompt(e, "法", "")
     assert "別表について書かない" in with_note
     assert "別表について書かない" not in without
+    assert with_note.replace(annotate.APPDX_NOTE, "") == without
 
 
 def test_save_drops_leftover_prose_and_flags_table_entries():
@@ -71,3 +77,22 @@ def test_save_without_table_changes_keeps_the_old_shape():
     annotate.attach_annotations(data, {"title": "t"}, {"2": {"plain_summary": "新"}}, set())
     assert data["pr_summary"] == {"title": "t"}
     assert "annotation_withheld" not in data["diffs"][0]
+
+
+# --- Gate3 (codex) -----------------------------------------------------------
+
+def test_a_table_entry_alone_is_enough_to_withhold_the_pr_summary():
+    # No table changed, but an entry still carries rows that lost their
+    # structure, and the pr_summary prompt is built from those lines.
+    data = {"diffs": [_entry("1", after=["第一条", "｜甲｜乙｜"])]}
+    assert annotate.withholds_pr_summary(data)
+    assert not annotate.withholds_pr_summary({"diffs": [_entry("2", after=["本文"])]})
+    assert annotate.withholds_pr_summary(_doc([]))
+
+
+def test_the_related_articles_context_carries_no_table_entry():
+    data = _doc([_entry("1", after=["第一条", "本文", "｜甲｜乙｜"]),
+                 _entry("2", after=["第二条", "本文二"])], locations=())
+    ctx = annotate.related_articles_context(data, diff.table_entry_keys(data))
+    assert "｜" not in ctx and "第一条" not in ctx
+    assert "第二条: 本文二" in ctx

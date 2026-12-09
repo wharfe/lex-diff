@@ -23,7 +23,7 @@ from difflib import SequenceMatcher
 
 from llm import complete_json
 from pending import today_jst
-from diff import appdx_changed as diff_appdx_changed, table_entry_keys
+from diff import table_entry_keys
 
 MODEL = "claude-sonnet-5"
 
@@ -307,16 +307,46 @@ JSONのみを出力してください。"""
 
 # Without it the model would explain an article that cites 別表第二 from the
 # article alone, on a day the 別表 itself changed (#56 Gate2 M6). Appended
-# only then, so every other prompt -- and its cache fingerprint -- is unchanged.
+# only then, so every other prompt -- and its cache fingerprint -- is
+# byte-identical; that is also why PROMPT_VERSION was not bumped (the
+# fingerprint already covers the note's text).
 APPDX_NOTE = """
 ## 注意: 別表
 同じ日にこの法律の別表も改正されていますが、別表の内容と変更点はここに渡していません。
 条文が別表を参照していても、別表の内容や、別表がどう変わったかは推測せず、別表について書かないでください。
 """
 
+SUPPL_APPDX_NOTE = """
+## 注意: 改正法の附則の別表
+同じ日に、改正法の附則に置かれた別表も改正されていますが、その内容と変更点はここに渡していません。
+条文がその別表を参照していても、別表の内容や、別表がどう変わったかは推測せず、別表について書かないでください。
+"""
+OTHER_TABLE_NOTE = """
+## 注意: 表
+同じ日に、ここに渡していない表も改正されています。
+条文がその表を参照していても、表の内容や、表がどう変わったかは推測せず、その表について書かないでください。
+"""
+
+
+def untold_table_note(data: dict, withheld: set[str]) -> str:
+    """The note for a table that changed this day and is in no prompt (#56).
+
+    A table at a withheld entry's own location needs none: that entry gets no
+    prose. The law's own 別表 is named as such; a 別表 only of an amending
+    law's 附則 must not be called this law's; anything else (a table outside
+    any Article) is named only as a table (Gate3 code-review).
+    """
+    untold = [str(c.get("location", "")) for c in data.get("table_changes") or []
+              if c.get("location") not in withheld]
+    if "appdx" in untold:
+        return APPDX_NOTE
+    if any(loc.endswith("_appdx") for loc in untold):
+        return SUPPL_APPDX_NOTE
+    return OTHER_TABLE_NOTE if untold else ""
+
 
 def build_article_annotation_prompt(diff_entry: dict, law_title: str, all_articles_context: str,
-                                    appdx_changed: bool = False) -> str:
+                                    table_note: str = "") -> str:
     """Build prompt for annotating a single article diff."""
     title = diff_entry.get("title_after") or diff_entry.get("title_before") or ""
     section = " > ".join(diff_entry["section_path"]) if diff_entry["section_path"] else ""
@@ -354,7 +384,7 @@ def build_article_annotation_prompt(diff_entry: dict, law_title: str, all_articl
 
 ## 参考: 関連する他の条文（この法律内）
 {all_articles_context}
-{APPDX_NOTE if appdx_changed else ""}
+{table_note}
 ## 指示
 
 以下のJSON形式で出力してください：
@@ -525,6 +555,31 @@ def refuses_pending(data: dict, today: str) -> str | None:
     return None
 
 
+def withholds_pr_summary(data: dict) -> bool:
+    """No pr_summary for a diff whose tables changed (its prompt does not carry
+    the 別表) or that has any entry holding a table: the prompt is built from
+    the entries' lines, and those rows have lost their structure (Gate3)."""
+    return bool(data.get("table_changes")) or bool(table_entry_keys(data))
+
+
+def related_articles_context(data: dict, withheld: set[str]) -> str:
+    """The changed 本則 articles, one line each, for cross-reference context.
+
+    附則 is excluded: this context is looked up by 本則 article number, and a
+    附則第四条 listed alongside 本則第四条 is exactly the confusion it undoes.
+    An entry holding a table is excluded too: its first lines can be table
+    rows, which must not reach another article's note either (Gate3).
+    """
+    rows = []
+    for d in data["diffs"]:
+        if d.get("is_suppl") or d["article_num"] in withheld:
+            continue
+        lines = d.get("lines_after") or d.get("lines_before") or []
+        if lines:
+            rows.append(f"{lines[0]}: {' '.join(lines[1:3])}")
+    return "\n".join(rows)
+
+
 def attach_annotations(data: dict, pr_summary: dict | None, annotations: dict,
                        withheld: set[str]) -> None:
     """Write the generated prose into the diff, and take out what must not ship.
@@ -570,36 +625,20 @@ def main():
     # from `diffs` alone, which do not carry the 別表), and its entries that
     # hold a table get no note (their rows have lost merged cells and the
     # like). Every other entry is annotated as usual.
-    has_tables = bool(data.get("table_changes"))
     withheld = table_entry_keys(data)
-    appdx = diff_appdx_changed(data)
+    has_tables = withholds_pr_summary(data)
+    table_note = untold_table_note(data, withheld)
     if withheld:
         print(f"  no note for {len(withheld)} table entries: {', '.join(sorted(withheld))}")
     client = anthropic.Anthropic()
 
-    # Build article context for cross-reference resolution
-    # 附則 is excluded: this context is looked up by 本則 article number, and a
-    # 附則第四条 listed alongside 本則第四条 is exactly the confusion this whole
-    # change is undoing.
-    all_articles = {}
-    for d in data["diffs"]:
-        if d.get("is_suppl"):
-            continue
-        num = d["article_num"]
-        lines = d.get("lines_after") or d.get("lines_before") or []
-        all_articles[num] = lines
-
-    all_articles_text = "\n".join(
-        f"{lines[0]}: {' '.join(lines[1:3])}"
-        for lines in all_articles.values()
-        if lines
-    )
+    all_articles_text = related_articles_context(data, withheld)
 
     # 1. Generate PR summary
     pr_summary = None
     problems = []
     if has_tables:
-        print("No PR summary: its tables changed (table_changes).")
+        print("No PR summary: its tables changed, or an entry holds a table.")
     else:
         print("Generating PR summary...")
         pr_prompt = build_pr_summary_prompt(data)
@@ -626,7 +665,7 @@ def main():
             continue
 
         prompt = build_article_annotation_prompt(d, data["law_title"], all_articles_text,
-                                                 appdx_changed=appdx)
+                                                 table_note=table_note)
         fp = fingerprint(prompt)
 
         prev = previous.get(num) or {}

@@ -142,6 +142,10 @@ def find_articles(
                     "paragraphs": paragraphs,
                     "is_suppl": True,
                     "amend_law_num": amend_law_num,
+                    "holds_table": any(
+                        isinstance(c, dict) and c.get("tag") == "Paragraph"
+                        and subtree_has(c, "TableStruct")
+                        for c in node.get("children", [])),
                 })
             if not subtree_has(node, "Article"):
                 return results
@@ -172,6 +176,7 @@ def find_articles(
             "paragraphs": paragraphs,
             "is_suppl": in_suppl,
             "amend_law_num": amend_law_num,
+            "holds_table": subtree_has(node, "TableStruct"),
         })
 
     for child in node.get("children", []):
@@ -350,7 +355,27 @@ def compute_diff(before_articles: list[dict], after_articles: list[dict]) -> lis
                 "amend_law_num": new.get("amend_law_num"),
             })
 
+    for entry in diffs:
+        _mark_flattened_table(entry, before_map.get(entry["article_num"]),
+                              after_map.get(entry["article_num"]))
     return diffs
+
+
+def _shows_table(lines: list[str]) -> bool:
+    return any("｜" in l or "[表]" in l for l in lines)
+
+
+def _mark_flattened_table(entry: dict, old: dict | None, new: dict | None) -> None:
+    """Say on the entry that it holds a table its lines do not show (#56).
+
+    A TableStruct outside a Paragraph or Item (under a StyleStruct, List …)
+    is written as run-together text, so table_entry_keys could not tell from
+    the lines. Written only then, so every entry whose rows already show the
+    table -- every one shipped so far -- rebuilds byte-identical.
+    """
+    holds = any(a and a.get("holds_table") for a in (old, new))
+    if holds and not _shows_table(entry["lines_before"] + entry["lines_after"]):
+        entry["holds_table"] = True
 
 
 def find_section_path(node: dict | str, article_num: str, path: list[str] | None = None) -> list[str] | None:
@@ -448,15 +473,10 @@ def table_entry_keys(doc: dict) -> set[str]:
     keys = set()
     for e in doc.get("diffs", []):
         lines = (e.get("lines_before") or []) + (e.get("lines_after") or [])
-        if e["article_num"] in locations or any("｜" in l or "[表]" in l for l in lines):
+        if (e["article_num"] in locations or e.get("holds_table")
+                or _shows_table(lines)):
             keys.add(e["article_num"])
     return keys
-
-
-def appdx_changed(doc: dict) -> bool:
-    """Whether a 別表 (of the main text or of any 附則) changed in this diff."""
-    return any(str(c.get("location", "")).endswith("appdx")
-               for c in doc.get("table_changes") or [])
 
 
 def tables_changed(before_tree: dict, after_tree: dict) -> bool:
