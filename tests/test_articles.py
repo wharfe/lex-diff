@@ -1856,3 +1856,18 @@ def test_a_tail_outside_the_allowlist_is_not_linked(ref):
         [{"ref": ref, "article_num": "", "context": ""}], {"第7条": "7", "第七条": "7"}, "306"
     )
     assert resolved[0]["has_page"] is False
+
+
+# The reviewer's inputs, verbatim: free prose after a particle can still
+# point away from the article it names, so the prose is a closed list too.
+@pytest.mark.parametrize(
+    "ref",
+    ["第7条の規定以下", "第7条とそれ以降", "第7条とその次の規定", "第7条に続く規定",
+     "第7条ではなく次の規定", "第7条を除く全ての規定", "第7条に相当する会社法の規定",
+     "第7条と同旨の旧法の規定", "第七条と捌條", "第7条とⅧ", "第7条と⑧", "第7条と拾"],
+)
+def test_prose_outside_the_closed_list_is_not_linked(ref):
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], {"第7条": "7", "第七条": "7"}, "306"
+    )
+    assert resolved[0]["has_page"] is False

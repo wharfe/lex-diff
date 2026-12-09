@@ -569,15 +569,16 @@ _NUMERALS = "〇一二三四五六七八九十百千0123456789０１２３４５
 # times in review, once per new spelling, and a free-text ref can always
 # write a new one. A missing link is acceptable; a wrong one is not.
 #   1. a paragraph / item of the same article: 第一項, 第一項第二号ロ, 第一項各号
-#   2. then prose that starts with a particle and names no number:
-#      の規定により, に定める, と同様. No 第, 条 or numeral may appear in it,
-#      so 第七条と第八条 and 第七条に定める第八条 stay plain text.
+#   2. then, optionally, one phrase from a closed list that ends the ref:
+#      の規定により, に定める, と同様. Free prose was allowed at first and still
+#      pointed away (第7条に続く規定, 第7条を除く全ての規定, 第七条と捌條).
 # Shipped data, 2026-12-09: all 1127 linked refs end in nothing or in shape 1.
+_SINGLE_ARTICLE_PHRASES = ("の規定により", "の規定による", "に定める", "に規定する", "と同様")
 _SINGLE_ARTICLE_TAIL = re.compile(
     f"(?:第[{_NUMERALS}]+項|各項)?"
     f"(?:第[{_NUMERALS}]+号|各号)?"
     "[イロハニホヘトチリヌルヲ]?"
-    f"(?:(?:の規定|[にはをがでとも])[^第条{_NUMERALS}]*)?"
+    f"(?:{'|'.join(_SINGLE_ARTICLE_PHRASES)})?"
 )
 
 # How statutory Japanese joins article numbers. A ref containing any of these
