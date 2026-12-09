@@ -765,6 +765,9 @@ def build_law_articles(
         # current text" (spec N1-N4). Only a date and a diff id are shipped; the
         # frontend reads the lines from that diff, so a regenerated diff cannot
         # leave a stale copy here.
+        # Only a summary that existed and was taken away may be described as
+        # withheld; saying so about one that never existed is a false claim.
+        summary_withheld = bool(current_readings) and current_summary is not None
         if current_readings:
             # Today's text points at an article today's version lacks: a
             # description written about the article as amended is not about
@@ -793,6 +796,7 @@ def build_law_articles(
 
         pages[num] = {
             **({"current_readings": current_readings} if current_readings else {}),
+            **({"current_summary_withheld": "staged_reading"} if summary_withheld else {}),
             "article_num": num,
             "slug": article_slug(num),
             "display_num": display_num(num),
@@ -971,6 +975,12 @@ def validate_articles(doc: dict) -> list[str]:
                 errors.append(f"{num}: current_readings without refs or sentence")
             if page.get("current_summary") is not None or page.get("related_articles"):
                 errors.append(f"{num}: current_readings beside a current summary or links")
+        withheld_summary = page.get("current_summary_withheld")
+        if withheld_summary is not None and (
+                withheld_summary != "staged_reading" or not readings
+                or page.get("current_summary") is not None):
+            errors.append(f"{num}: current_summary_withheld without current_readings, "
+                          "or beside a current summary")
         for change in page.get("changes", []):
             described = bool((change.get("change_description") or "").strip())
             withheld = change.get("description_withheld")

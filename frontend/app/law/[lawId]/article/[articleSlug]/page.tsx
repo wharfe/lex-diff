@@ -139,9 +139,10 @@ export default async function ArticlePageRoute({
           <h2 className="text-[14px] font-bold mb-2">この条文は何をする条文か</h2>
           {article.current_summary ? (
             <p className="leading-[26px]">{article.current_summary.text}</p>
-          ) : article.current_readings ? (
-            // Not "未収録": the description exists, and is withheld because it
-            // assumes an article this version lacks.
+          ) : article.current_summary_withheld ? (
+            // Not "未収録": a description existed, and is withheld because it
+            // assumes an article this version lacks. Python writes the flag
+            // only when it took one away.
             <p className="text-[13px] opacity-70">{STAGED_NOTE_WITHHELD}</p>
           ) : (
             <p className="text-[13px] opacity-70">

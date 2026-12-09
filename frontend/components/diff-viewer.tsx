@@ -32,16 +32,18 @@ function TypeBadge({ type }: { type: ArticleDiff["type"] }) {
 
 function AnnotationCard({ diff }: { diff: ArticleDiff }) {
   const { annotation } = diff;
-  if (diff.staged_readings && diff.staged_readings.length > 0) {
+  if (hidesAnnotation(diff) && diff.staged_readings) {
     // The note was written about the article as amended, which this version
     // does not yet have (docs/staged-readings/spec.md). The table wording
-    // wins when both apply: it is the older rule and covers the card.
+    // wins when both apply: it is the older rule and covers the card. Say a
+    // note is withheld only when there is one: an entry with no annotation
+    // (pending diffs have none) gets the reading alone.
+    const withheld =
+      diff.annotation_withheld === "table" ? TABLE_NOTE_WITHHELD : annotation ? STAGED_NOTE_WITHHELD : null;
     return (
       <div className="bg-[var(--muted)] border-b border-[var(--border)] px-4 py-3 space-y-3">
         <StagedReadingNote readings={diff.staged_readings} where="diff" />
-        <p className="text-[13px] leading-[22px] opacity-70">
-          {diff.annotation_withheld === "table" ? TABLE_NOTE_WITHHELD : STAGED_NOTE_WITHHELD}
-        </p>
+        {withheld && <p className="text-[13px] leading-[22px] opacity-70">{withheld}</p>}
       </div>
     );
   }

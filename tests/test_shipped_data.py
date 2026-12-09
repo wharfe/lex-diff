@@ -744,3 +744,42 @@ def test_ai_prose_beside_a_reading_does_not_name_the_absent_article():
             names = names_by_diff.get(item.get("diff_id"), [])
             prose = json.dumps(item, ensure_ascii=False)
             assert not [n for n in names if n in prose], (p.name, item.get("diff_id"))
+
+
+def _before_side_prose(article_docs, diff_before_ids, entries):
+    """Cards whose prose describes an in-period version from the before side.
+
+    diff.py attaches readings to the after side only (Gate3, codex): a card
+    with summary_basis "before" about a registered version would show prose
+    that assumes the absent article. Nothing ships such a card today; this
+    stops the first one instead of hiding it.
+    """
+    found = []
+    for doc in article_docs:
+        for page in doc["articles"]:
+            for c in page["changes"]:
+                if c.get("summary_basis") != "before":
+                    continue
+                rid = diff_before_ids.get(c["diff_id"])
+                if not any(e["law_id"] == doc["law_id"] and e["article_num"] == page["article_num"]
+                           and rid in e["law_revision_ids"] for e in entries):
+                    continue
+                if c.get("plain_summary") or c.get("change_description") or c.get("cross_references"):
+                    found.append((doc["law_id"], page["article_num"], c["diff_id"]))
+    return found
+
+
+def test_before_side_guard_catches_a_card_about_an_in_period_version():
+    docs = [{"law_id": "L", "articles": [{"article_num": "16", "changes": [
+        {"summary_basis": "before", "diff_id": "D", "plain_summary": "s",
+         "change_description": "", "cross_references": []}]}]}]
+    entries = [{"law_id": "L", "article_num": "16", "law_revision_ids": ["R"]}]
+    assert _before_side_prose(docs, {"D": "R"}, entries) == [("L", "16", "D")]
+    assert _before_side_prose(docs, {"D": "other"}, entries) == []
+
+
+def test_no_before_side_card_describes_an_in_period_version():
+    before_ids = {p.stem: json.loads(p.read_text())["revision_before"]["law_revision_id"]
+                  for p in shipped_diffs()}
+    docs = [json.loads(p.read_text()) for p in shipped_articles()]
+    assert _before_side_prose(docs, before_ids, _registry()["entries"]) == []

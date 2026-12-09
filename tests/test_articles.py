@@ -1948,6 +1948,23 @@ def test_today_in_period_gets_the_note_and_no_current_summary():
     assert page["current_readings"] == [NOTE]
     assert page["current_summary"] is None
     assert page["related_articles"] == []
+    # A summary existed and was withheld: the page may say so.
+    assert page["current_summary_withheld"] == "staged_reading"
+
+
+def test_no_summary_to_withhold_means_no_withheld_flag():
+    # Gate3 (Layer 3): the page said 「解説…表示していません」 about a summary
+    # that never existed. No annotation, so nothing was withheld.
+    # The change is described (so the history card stands); only the plain
+    # summary the page would show as current is absent.
+    doc = _build_with([_reading_entry(annotation={"plain_summary": "", "change_description": "1 が変わった",
+                                                  "cross_references": []})],
+                      _reading_tree(), [READING_ENTRY])
+    assert doc["articles"][0]["current_summary"] is None
+    page = doc["articles"][0]
+    assert page["current_readings"] == [NOTE]
+    assert "current_summary_withheld" not in page
+    assert articles.validate_articles(doc) == []
 
 
 def test_no_registry_no_key():
@@ -1996,3 +2013,7 @@ def test_validate_accepts_staged_reading_and_checks_current_readings():
     page["current"]["status"] = "present"
     page["current_readings"] = [dict(NOTE, refs=[])]
     assert any("current_readings" in e for e in articles.validate_articles(doc))
+    page["current_readings"] = [NOTE]
+    del page["current_readings"]
+    page["current_summary_withheld"] = "staged_reading"
+    assert any("current_summary_withheld" in e for e in articles.validate_articles(doc))

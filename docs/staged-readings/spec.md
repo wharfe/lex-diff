@@ -45,6 +45,8 @@ e-Gov の本文には読み替えが入っておらず、lex-diff も本文を�
 
 `readings.py --add` が `sentence`・`xs`・版の id を data/raw から転記した雛形を出す。人はそれを確かめて `refs` を書き、`readings.py --validate` で検査する。新しい版が出たときは、`--scan` が報告した版を人が確かめてから id を足す。
 
+一覧に無い版で条件 2〜4 が成り立つときは、注記を付けずに進めず、生成を止める（`refuse_unconfirmed`）。止める場所は diff.py・pending.py・articles.py・`--backfill` で、人が版を確かめて id を足すまで再開しない。止めないと、期間中の版で注記が消え、無い条を前提にした解説が戻ってくる。
+
 ## 判定（Python、`scripts/readings.py`、LLM 不使用）
 
 ある版の本則の 1 条について、その法令・条の登録項目ごとに、4 条件がすべて成り立つときだけ注記を 1 件付ける。

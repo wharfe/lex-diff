@@ -92,6 +92,22 @@ def test_unparseable_range_counts_as_present():
     assert ref_present(view, "99", None) is True
 
 
+def test_reversed_range_counts_as_present():
+    # Gate3 (codex): 28:27 parsed as a range that spans nothing, so 27_4 read
+    # as absent. A range we cannot read as start <= end fails towards present.
+    view = _view()
+    view["range_keys"] = ["28:27"]
+    assert ref_present(view, "27_4", None) is True
+
+
+def test_an_unreadable_paragraph_number_makes_every_paragraph_present():
+    # Gate3 (codex): dropping the number that did not parse left max() == 1,
+    # so 第二項 read as absent although the unread paragraph may be it.
+    tree = make_tree({"27": [("1", "a"), ("1_2", "b")], "69_4": ["c"]})
+    view = version_view(tree, "R")
+    assert ref_present(view, "27", 2) is True
+
+
 def test_tombstone_counts_as_present():
     assert ref_present(_view(**{"27_4": {"paragraphs": [1], "tombstone": True}}), "27_4", 2) is True
 
@@ -176,9 +192,46 @@ def test_later_version_is_refused(name):
         e["law_revision_ids"].append(case["law_revision_id"])
     view = version_view(case["law_full_text"], case["law_revision_id"])
     entry = next(e for e in entries if e["law_id"] == case["law_id"])
-    assert explain(view, case["law_id"], article, case["body"], entry) in ("ref_present", "x")
-    # The refs themselves exist in the later version, whatever happened to x.
-    assert all(ref_present(view, r["article"], r["paragraph"]) for r in entry["refs"])
+    # Pinned to the condition (spec: which condition failed is checked too):
+    # x is still in the text, the cited articles have arrived.
+    assert all(x in case["body"] for x in entry["xs"])
+    assert explain(view, case["law_id"], article, case["body"], entry) == "ref_present"
+
+
+def _positive(name):
+    case = _case(name)
+    article = CASES[name][0]
+    entry = next(e for e in _registry()["entries"]
+                 if e["law_id"] == case["law_id"] and e["article_num"] == article)
+    view = version_view(case["law_full_text"], case["law_revision_id"])
+    assert explain(view, case["law_id"], article, case["body"], entry) is None
+    return case, article, entry, view
+
+
+def _first_ref(entry):
+    r = entry["refs"][0]
+    return r["article"], r.get("paragraph")
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+@pytest.mark.parametrize("change", ["range", "tombstone", "enough_paragraphs"])
+def test_one_change_to_a_positive_case_fails_on_ref_present(name, change):
+    # Spec: each condition-3 negative is the positive fixture with one thing
+    # changed, and explain must fail on ref_present -- not on anything else.
+    case, article, entry, view = _positive(name)
+    ref_article, ref_para = _first_ref(entry)
+    head = int(ref_article.split("_")[0])
+    view = copy.deepcopy(view)
+    if change == "range" and ref_article in view["articles"]:
+        pytest.skip("the ref is a 項 of an article that exists; ranges hold articles only")
+    if change == "range":
+        view["range_keys"].append(f"{head}:{head + 1}")
+    elif change == "tombstone":
+        view["articles"][ref_article] = {"paragraphs": [1], "tombstone": True}
+    else:
+        view["articles"][ref_article] = {
+            "paragraphs": list(range(1, (ref_para or 1) + 1)), "tombstone": False}
+    assert explain(view, case["law_id"], article, case["body"], entry) == "ref_present"
 
 
 def _first(name):

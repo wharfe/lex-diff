@@ -142,8 +142,12 @@ def version_view(law_full_text: dict, law_revision_id: str) -> dict:
         paragraphs = []
         for p in body["paragraphs"]:
             n = kanji_to_int(p["num"]) if not p["num"].isdigit() else int(p["num"])
-            if n is not None:
-                paragraphs.append(n)
+            if n is None:
+                # One number we cannot read may be the paragraph a ref names:
+                # an empty list makes every paragraph ref count as present.
+                paragraphs = []
+                break
+            paragraphs.append(n)
         articles[num] = {"paragraphs": paragraphs, "tombstone": _body_is_only_deleted(body)}
 
     suppl: dict[str, list[str]] = {}
@@ -174,7 +178,8 @@ def ref_present(view: dict, article: str, paragraph: int | None) -> bool:
     base = int(head) if head.isdigit() else None
     for key in view["range_keys"]:
         parts = key.split(":")
-        if base is None or len(parts) != 2 or not all(p.isdigit() for p in parts):
+        if (base is None or len(parts) != 2 or not all(p.isdigit() for p in parts)
+                or int(parts[0]) > int(parts[1])):
             return True
         # By position, as articles.resolve_current does: 77:78 spans 77_2.
         if int(parts[0]) <= base <= int(parts[1]):

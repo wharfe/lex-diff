@@ -311,6 +311,9 @@ export interface ArticlePage {
   related_articles: RelatedArticle[];
   /** Today's text points at an article today's version lacks. */
   current_readings?: StagedReading[];
+  /** Set only when a current summary existed and was withheld for those
+   *  readings; otherwise the page says 未収録 as usual. */
+  current_summary_withheld?: "staged_reading";
 }
 
 export interface LawArticles {

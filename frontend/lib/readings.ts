@@ -42,6 +42,8 @@ export function assertStagedReadings(
     if (r.refs.length === 0) fail("no refs");
     if (!r.sentence.includes("とあるのは")) fail("sentence is not a reading");
     if (!r.law_num_label) fail("no law number");
+    // The lead prints it as 附則第{n}条; a branch number (4_2) would print raw.
+    if (!/^[0-9]+$/.test(r.suppl_num)) fail(`suppl_num ${r.suppl_num} is not a plain number`);
     for (const ref of r.refs) {
       if (!bodyText.includes(ref.label)) fail(`${ref.label} is not in the text`);
     }
