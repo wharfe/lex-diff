@@ -18,7 +18,13 @@ from collections import Counter
 from difflib import unified_diff
 
 from lawtext import extract_text, walk_tags
-from readings import body_text, load_registry, staged_readings_for, version_view
+from readings import (
+    body_text,
+    load_registry,
+    refuse_unconfirmed,
+    staged_readings_for,
+    version_view,
+)
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 RAW_DIR = DATA_DIR / "raw"
@@ -753,8 +759,9 @@ def build_diff_document(
         for d in diffs:
             if d.get("is_suppl") or d["type"] == "deleted":
                 continue
-            found = staged_readings_for(view, law_id, d["article_num"],
-                                        body_text(d.get("paragraphs_after") or []),
+            body = body_text(d.get("paragraphs_after") or [])
+            refuse_unconfirmed(view, law_id, d["article_num"], body, registry_entries)
+            found = staged_readings_for(view, law_id, d["article_num"], body,
                                         registry_entries)
             if found:
                 d["staged_readings"] = found

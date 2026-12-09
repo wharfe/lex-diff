@@ -627,7 +627,10 @@ def test_an_article_card_is_withheld_exactly_when_its_diff_entry_is():
         d = json.loads(p.read_text())
         for e in d["diffs"]:
             if not e.get("is_suppl"):
-                flags[(p.stem, e["article_num"])] = e.get("annotation_withheld")
+                # The table flag wins; else a staged reading on the entry's own
+                # version withholds the card (docs/staged-readings/spec.md).
+                flags[(p.stem, e["article_num"])] = e.get("annotation_withheld") or (
+                    "staged_reading" if e.get("staged_readings") else None)
     for p in shipped_articles():
         for page in json.loads(p.read_text())["articles"]:
             for c in page["changes"]:

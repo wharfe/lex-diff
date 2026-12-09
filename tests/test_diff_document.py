@@ -108,3 +108,11 @@ def test_deleted_entry_gets_no_reading():
     doc = diff.build_diff_document("X", "2026-03-31", "2026-04-01", before, after, REVS,
                                    registry_entries=[entry])
     assert all("staged_readings" not in d for d in doc["diffs"])
+
+
+def test_an_unconfirmed_version_in_the_period_is_refused():
+    before, after = _reading_pair()
+    entry = dict(ENTRY, law_revision_ids=["X_other"])
+    with pytest.raises(ValueError, match="law_revision_ids"):
+        diff.build_diff_document("X", "2026-03-31", "2026-04-01", before, after, REVS,
+                                 registry_entries=[entry])

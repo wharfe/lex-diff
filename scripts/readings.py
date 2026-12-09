@@ -231,6 +231,34 @@ def staged_readings_for(view: dict, law_id: str, article_num: str, body: str,
     return notes
 
 
+def unconfirmed(view: dict, law_id: str, article_num: str, body: str, entries) -> list[dict]:
+    """Entries that would hold on this version if a person had confirmed it.
+
+    A version inside the period that nobody listed yields no note, so the page
+    would quietly fall back to prose written for the absent article. Callers
+    stop on a non-empty answer until the id is added to law_revision_ids.
+    """
+    found = []
+    for entry in entries:
+        if entry.get("law_id") != law_id or entry.get("article_num") != article_num:
+            continue
+        if explain(view, law_id, article_num, body, entry) != "revision":
+            continue
+        widened = dict(entry, law_revision_ids=[view["law_revision_id"]])
+        if explain(view, law_id, article_num, body, widened) is None:
+            found.append(entry)
+    return found
+
+
+def refuse_unconfirmed(view: dict, law_id: str, article_num: str, body: str, entries) -> None:
+    if unconfirmed(view, law_id, article_num, body, entries):
+        raise ValueError(
+            f"{law_id} {article_num}: version {view['law_revision_id']} meets a registered "
+            "reading but is not in its law_revision_ids — confirm it and add the id to "
+            "scripts/staged_readings.json"
+        )
+
+
 # ------------------------------------------------------------------ the registry
 
 
