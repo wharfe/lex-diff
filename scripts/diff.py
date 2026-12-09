@@ -119,6 +119,7 @@ def find_articles(
         if True:
             label = ""
             paragraphs = []
+            holds_table = False
             for child in walk_tags(node, {"SupplProvisionLabel", "Paragraph"},
                                    stop_at={"Article"}):
                 if child.get("tag") == "SupplProvisionLabel":
@@ -128,6 +129,8 @@ def find_articles(
                         "num": child.get("attr", {}).get("Num", ""),
                         "text": format_paragraph(child, tables=TABLE_ROWS),
                     })
+                    # The same Paragraphs as the body, nested ones included.
+                    holds_table = holds_table or subtree_has(child, "TableStruct")
             if paragraphs:
                 title = label or "附則"
                 if subtree_has(node, "Article"):
@@ -142,10 +145,7 @@ def find_articles(
                     "paragraphs": paragraphs,
                     "is_suppl": True,
                     "amend_law_num": amend_law_num,
-                    "holds_table": any(
-                        isinstance(c, dict) and c.get("tag") == "Paragraph"
-                        and subtree_has(c, "TableStruct")
-                        for c in node.get("children", [])),
+                    "holds_table": holds_table,
                 })
             if not subtree_has(node, "Article"):
                 return results

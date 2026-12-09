@@ -370,3 +370,18 @@ def test_an_entry_whose_rows_show_the_table_carries_no_extra_key():
     entries = diff.compute_diff(diff.find_articles(_article("5", "旧", [["甲"]])),
                                 diff.find_articles(_article("5", "新", [["甲"]])))
     assert "holds_table" not in entries[0]
+
+
+def test_a_suppl_block_flags_a_table_in_a_nested_paragraph():
+    # The block's body is every Paragraph outside an Article, nested ones too
+    # (walk_tags); the table check must cover the same set (Gate3 r2 codex).
+    def block(sentence):
+        para = _article("1", sentence)["children"][1]
+        para["children"].append(
+            {"tag": "StyleStruct", "attr": {}, "children": [_table_struct([["甲"]])]})
+        return {"tag": "SupplProvision", "attr": {"AmendLawNum": AMEND}, "children": [
+            {"tag": "Chapter", "attr": {}, "children": [para]}]}
+    found = diff.find_articles(block("旧"))
+    assert found and found[0]["holds_table"] is True
+    entries = diff.compute_diff(found, diff.find_articles(block("新")))
+    assert entries[0].get("holds_table") is True
