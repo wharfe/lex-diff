@@ -2,8 +2,8 @@
   "law_id": "324AC0000000228",
   "law_title": "外国為替及び外国貿易法",
   "source": {
-    "asof": "2026-12-01",
-    "fetched_at": "2026-12-01T11:10:28+09:00",
+    "asof": "2026-12-09",
+    "fetched_at": "2026-12-09T22:47:20+09:00",
     "law_revision_id": "324AC0000000228_20260812_508AC0000000064",
     "amendment_enforcement_date": "2026-08-12"
   },
@@ -639,6 +639,27 @@
       ]
     },
     {
+      "current_readings": [
+        {
+          "refs": [
+            {
+              "label": "第二十七条の四第二項",
+              "article": "27_4",
+              "paragraph": 2
+            },
+            {
+              "label": "第二十八条の四第二項",
+              "article": "28_4",
+              "paragraph": 2
+            }
+          ],
+          "amend_law_num": "令和八年六月五日法律第三〇号",
+          "law_num_label": "令和8年法律第30号",
+          "suppl_kind": "article",
+          "suppl_num": "4",
+          "sentence": "附則第一条ただし書に規定する規定の施行の日から施行日の前日までの間における新法第六十九条の四第一号及び第二号の規定の適用については、同条第一号中「（第二十七条の四第二項において準用する場合を含む。）の」とあるのは「の」と、「第二十七条第一項」とあるのは「同条第一項」と、同条第二号中「（第二十八条の四第二項において準用する場合を含む。）の」とあるのは「の」と、「第二十八条第一項」とあるのは「同条第一項」とする。"
+        }
+      ],
       "article_num": "69_4",
       "slug": "69-4",
       "display_num": "第69条の4",
@@ -659,10 +680,7 @@
           }
         ]
       },
-      "current_summary": {
-        "text": "対内直接投資や特定取得の安全保障審査にあたり、財務大臣等が関係行政機関の長に意見を求める手続を定める規定",
-        "evidence_date": "2026-06-05"
-      },
+      "current_summary": null,
       "latest_change": null,
       "former": null,
       "changes": [
@@ -673,69 +691,13 @@
           "type": "modified",
           "amendment_law_title": "外国為替及び外国貿易法の一部を改正する法律",
           "summary_basis": "after",
-          "change_description": "改正前は外国の当局に対する情報提供とその条件を定めた条文でしたが、この内容はそのまま第六十九条の五に移されました。改正後の第六十九条の四には新たに、国の安全等に関わる対内直接投資等や特定取得が審査対象に該当するかどうかを判断する際に、財務大臣及び事業所管大臣が内閣総理大臣や外務大臣など関係する行政機関の長に意見を求めなければならないというルールが定められました。つまり条文番号はそのままですが、中身が差し替えられた形になっています。",
-          "plain_summary": "対内直接投資や特定取得の安全保障審査にあたり、財務大臣等が関係行政機関の長に意見を求める手続を定める規定",
-          "cross_references": [
-            {
-              "ref": "第二十七条",
-              "context": "国の安全等に関わる対内直接投資等について事前審査を行う規定で、意見聴取の対象となる審査の根拠条文"
-            },
-            {
-              "ref": "第二十七条の四",
-              "context": "第二十七条第三項の審査手続を準用する規定"
-            },
-            {
-              "ref": "第二十八条",
-              "context": "国の安全に関わる特定取得について事前審査を行う規定で、意見聴取の対象となる審査の根拠条文"
-            },
-            {
-              "ref": "第二十八条の四",
-              "context": "第二十八条第三項の審査手続を準用する規定"
-            },
-            {
-              "ref": "第六十九条の五",
-              "context": "改正前の第六十九条の四にあった外国当局への情報提供規定が移された新しい条文"
-            }
-          ]
+          "change_description": "",
+          "description_withheld": "staged_reading",
+          "plain_summary": "",
+          "cross_references": []
         }
       ],
-      "related_articles": [
-        {
-          "ref": "第二十七条",
-          "article_num": "27",
-          "context": "",
-          "slug": null,
-          "has_page": false
-        },
-        {
-          "ref": "第二十七条の四",
-          "article_num": "27_4",
-          "context": "",
-          "slug": null,
-          "has_page": false
-        },
-        {
-          "ref": "第二十八条",
-          "article_num": "28",
-          "context": "",
-          "slug": null,
-          "has_page": false
-        },
-        {
-          "ref": "第二十八条の四",
-          "article_num": "28_4",
-          "context": "",
-          "slug": null,
-          "has_page": false
-        },
-        {
-          "ref": "第六十九条の五",
-          "article_num": "69_5",
-          "context": "改正前の第六十九条の四にあった外国当局への情報提供規定が移された新しい条文",
-          "slug": "69-5",
-          "has_page": true
-        }
-      ]
+      "related_articles": []
     },
     {
       "article_num": "69_5",

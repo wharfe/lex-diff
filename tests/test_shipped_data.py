@@ -636,3 +636,111 @@ def test_an_article_card_is_withheld_exactly_when_its_diff_entry_is():
             for c in page["changes"]:
                 key = (c["diff_id"], page["article_num"])
                 assert c.get("description_withheld") == flags.get(key), (p.name, key)
+
+
+# --- staged readings (docs/staged-readings/spec.md) --------------------------
+
+def _registry():
+    from readings import load_registry
+    return load_registry()
+
+
+def _matches(note, entry):
+    s = entry["suppl"]
+    return (note["refs"] == [{"label": r["label"], "article": r["article"],
+                              "paragraph": r.get("paragraph")} for r in entry["refs"]]
+            and note["amend_law_num"] == s["amend_law_num"] and note["suppl_kind"] == s["kind"]
+            and note["suppl_num"] == s["num"] and note["sentence"] == entry["sentence"])
+
+
+def test_the_registry_is_valid():
+    from readings import shipped_law_ids, validate_registry
+    assert validate_registry(_registry(), shipped_law_ids(SHIPPED)) == []
+
+
+def test_every_shipped_reading_is_registered_for_its_version():
+    entries = _registry()["entries"]
+    for p in shipped_diffs():
+        d = json.loads(p.read_text())
+        rid = d["revision_after"]["law_revision_id"]
+        for e in d["diffs"]:
+            for note in e.get("staged_readings", []):
+                assert any(x["law_id"] == d["law_id"] and x["article_num"] == e["article_num"]
+                           and rid in x["law_revision_ids"] and _matches(note, x)
+                           for x in entries), (p.name, e["article_num"])
+    for p in shipped_articles():
+        doc = json.loads(p.read_text())
+        rid = doc["source"]["law_revision_id"]
+        for page in doc["articles"]:
+            for note in page.get("current_readings", []):
+                assert any(x["law_id"] == doc["law_id"] and x["article_num"] == page["article_num"]
+                           and rid in x["law_revision_ids"] and _matches(note, x)
+                           for x in entries), (p.name, page["article_num"])
+
+
+def test_every_registered_version_that_ships_carries_its_reading():
+    # Coverage, the other direction: a regeneration that drops the key (diff.py
+    # run without the registry, an old annotated copy) is caught here.
+    entries = _registry()["entries"]
+    checked = 0
+    for p in shipped_diffs():
+        d = json.loads(p.read_text())
+        rid = d["revision_after"]["law_revision_id"]
+        for x in entries:
+            if x["law_id"] != d["law_id"] or rid not in x["law_revision_ids"]:
+                continue
+            for e in d["diffs"]:
+                if (not e.get("is_suppl") and e["type"] != "deleted"
+                        and e["article_num"] == x["article_num"]):
+                    assert e.get("staged_readings"), (p.name, e["article_num"])
+                    checked += 1
+    for p in shipped_articles():
+        doc = json.loads(p.read_text())
+        for x in entries:
+            if x["law_id"] != doc["law_id"] or doc["source"]["law_revision_id"] not in x["law_revision_ids"]:
+                continue
+            for page in doc["articles"]:
+                if page["article_num"] == x["article_num"]:
+                    assert page.get("current_readings"), (p.name, page["article_num"])
+                    checked += 1
+    assert checked >= 1  # not vacuous while a registered version ships
+
+
+def test_a_page_with_a_reading_has_no_current_summary_or_links():
+    for p in shipped_articles():
+        for page in json.loads(p.read_text())["articles"]:
+            if page.get("current_readings"):
+                assert page["current_summary"] is None, (p.name, page["article_num"])
+                assert page["related_articles"] == [], (p.name, page["article_num"])
+
+
+def _ref_names(note):
+    from readings import article_title
+    names = []
+    for r in note["refs"]:
+        names.append(r["label"])
+        head, *branches = r["article"].split("_")
+        names.append(f"第{head}条" + "".join(f"の{b}" for b in branches))
+        names.append(article_title(r["article"]))
+    return names
+
+
+def test_ai_prose_beside_a_reading_does_not_name_the_absent_article():
+    # pr_summary and the explainer are kept, not regenerated: they must not
+    # describe the article the version lacks.
+    names_by_diff = {}
+    for p in shipped_diffs():
+        d = json.loads(p.read_text())
+        names = [n for e in d["diffs"] for note in e.get("staged_readings", [])
+                 for n in _ref_names(note)]
+        if names:
+            names_by_diff[p.stem] = names
+            prose = json.dumps(d.get("pr_summary") or {}, ensure_ascii=False)
+            assert not [n for n in names if n in prose], p.name
+    assert names_by_diff
+    for p in shipped_timelines():
+        explainer = json.loads(p.read_text()).get("explainer") or {}
+        for item in explainer.get("recent_changes", []):
+            names = names_by_diff.get(item.get("diff_id"), [])
+            prose = json.dumps(item, ensure_ascii=False)
+            assert not [n for n in names if n in prose], (p.name, item.get("diff_id"))

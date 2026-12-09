@@ -96,7 +96,28 @@
           }
         ],
         "fingerprint": "d34cf45a91282cc3"
-      }
+      },
+      "staged_readings": [
+        {
+          "refs": [
+            {
+              "label": "第七十六条の四",
+              "article": "76_4",
+              "paragraph": null
+            },
+            {
+              "label": "第七十六条の六",
+              "article": "76_6",
+              "paragraph": null
+            }
+          ],
+          "amend_law_num": "令和三年四月二八日法律第二四号",
+          "law_num_label": "令和3年法律第24号",
+          "suppl_kind": "article",
+          "suppl_num": "6",
+          "sentence": "第二号施行日から第三号施行日の前日までの間における第二号新不動産登記法第十六条第二項の規定の適用については、同項中「第七十六条の四まで、第七十六条の六」とあるのは、「第七十六条の三まで」とする。"
+        }
+      ]
     },
     {
       "type": "modified",
