@@ -26,6 +26,7 @@ uv run python scripts/articles.py --all        # Per-article pages — fetches t
 uv run python scripts/pending.py --all         # Not-yet-enforced amendments as diffs (no AI); then timeline.py, enrich.py
 uv run python scripts/pending.py --all --check # Rebuild them from e-Gov and compare content; exit 1 on any drift
 uv run python scripts/check_upcoming_page.py frontend/out  # After a build: /upcoming against the shipped data (not run in CI)
+uv run python scripts/check_tables_houritsu.py [diff_id ...]  # Before publishing table changes: table_changes vs houritsu's history (not run in CI)
 uv run pytest                                  # Python tests
 
 # Frontend (in frontend/ directory)

@@ -12,6 +12,7 @@ data/diffs/
 data/timelines/
 data/proposers/
 data/articles/
+data/houritsu/
 
 # Node
 frontend/node_modules/
