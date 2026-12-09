@@ -91,12 +91,18 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.6,
     })),
 
-    // Article pages (from articles data files)
+    // Article pages (from articles data files). lastmod is the enforcement
+    // date of the amendment that gave the article its current text. It used
+    // to be data.source.asof -- the day the text was fetched -- so every
+    // refetch marked all ~470 pages as changed on one date, and a lastmod
+    // that never matches reality is one Google learns to ignore. Without a
+    // latest_change (text mismatch, tombstone, renumbering) the date the text
+    // last changed is unknown, so no lastmod is claimed.
     ...getArticleLawIds().flatMap((lawId) => {
       const data = getArticleData(lawId);
       return data.articles.map((a) => ({
         url: `${BASE_URL}/law/${lawId}/article/${a.slug}`,
-        lastModified: data.source.asof,
+        lastModified: a.latest_change?.enforcement_date,
         priority: 0.7,
       }));
     }),
