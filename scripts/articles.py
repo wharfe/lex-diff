@@ -539,26 +539,47 @@ def summary_is_safe(summary: str, text: str, *, historical: bool = False) -> boo
 
 
 def build_alias_table(pages: dict[str, dict]) -> dict[str, str]:
-    """Japanese article label -> article_num, for this law only.
+    """Article label or display_num -> article_num, for this law only.
 
-    A label claimed by more than one page is ambiguous and must not resolve
+    Both spellings go in (spec §7): the label is kanji (第三百六条), the
+    display_num Arabic (第306条), and a reference written either way should
+    reach the same page.
+
+    An alias claimed by more than one page is ambiguous and must not resolve
     to either: a deleted article's label comes from the range node that
     absorbed it, so e.g. 民法 753 and 754 both carry the label of "753:754"'s
-    title. An ambiguous alias may never produce a link.
+    title. Labels and display_nums are counted together, so a clash between
+    one page's label and another's display_num drops it too. An ambiguous
+    alias may never produce a link.
     """
-    by_label: dict[str, list[str]] = {}
+    by_alias: dict[str, set[str]] = {}
     for num, p in pages.items():
-        label = p.get("label")
-        if label:
-            by_label.setdefault(label, []).append(num)
-    return {label: nums[0] for label, nums in by_label.items() if len(nums) == 1}
+        for alias in (p.get("label"), p.get("display_num")):
+            if alias:
+                by_alias.setdefault(alias, set()).add(num)
+    return {alias: next(iter(nums)) for alias, nums in by_alias.items() if len(nums) == 1}
 
 
-# An article number continues after の only with a numeral: 第七百七十八条の四
-# is another article, 第七百七十八条の規定 is the same one.
-# Kanji today; Arabic too, so that adding display_num ("第778条の4") to the
-# alias table later cannot make 第778条の4 resolve to 第778条.
-_KANJI_DIGITS = set("一二三四五六七八九十百千0123456789０１２３４５６７８９")
+# Numerals as a reference may write them: kanji, Arabic, full-width.
+_NUMERALS = "〇一二三四五六七八九十百千0123456789０１２３４５６７８９"
+
+# What may follow an alias for the ref to be about that one article. This is
+# an allowlist: every other tail loses the link. A denylist of tails that name
+# something else (と第八条, ノ四, 以下, の十 after の一, ...) was patched three
+# times in review, once per new spelling, and a free-text ref can always
+# write a new one. A missing link is acceptable; a wrong one is not.
+#   1. a paragraph / item of the same article: 第一項, 第一項第二号ロ, 第一項各号
+#   2. then, optionally, one phrase from a closed list that ends the ref:
+#      の規定により, に定める, と同様. Free prose was allowed at first and still
+#      pointed away (第7条に続く規定, 第7条を除く全ての規定, 第七条と捌條).
+# Shipped data, 2026-12-09: all 1127 linked refs end in nothing or in shape 1.
+_SINGLE_ARTICLE_PHRASES = ("の規定により", "の規定による", "に定める", "に規定する", "と同様")
+_SINGLE_ARTICLE_TAIL = re.compile(
+    f"(?:第[{_NUMERALS}]+項|各項)?"
+    f"(?:第[{_NUMERALS}]+号|各号)?"
+    "[イロハニホヘトチリヌルヲ]?"
+    f"(?:{'|'.join(_SINGLE_ARTICLE_PHRASES)})?"
+)
 
 # How statutory Japanese joins article numbers. A ref containing any of these
 # names more than one article, and `startswith` against the alias table would
@@ -621,18 +642,18 @@ def resolve_cross_references(
         # A reference that opens with a law name is about another law. One that
         # mentions 附則 is about provisions this page set never covers.
         names_many = any(c in label for c in MULTI_ARTICLE_CONNECTIVES)
-        if label.startswith("第") and "附則" not in label and not names_many:
+        # Matched without spaces: free text writes 第 8条 and 第30条の1 0.
+        compact = "".join(label.split())
+        if compact.startswith("第") and "附則" not in compact and not names_many:
             # Longest alias first: 民法 ships 778, 778_2, 778_3 and 778_4 at
             # once, and 第七百七十八条 is a prefix of 第七百七十八条の四.
             for alias in sorted(alias_to_num, key=len, reverse=True):
-                if not label.startswith(alias):
+                if not compact.startswith(alias):
                     continue
-                # Even the longest match can be a prefix when the sub-article
-                # itself has no page: 第七百七十八条の四 would otherwise link to
-                # 第七百七十八条. "の" + a kanji numeral continues the number.
-                rest = label[len(alias):]
-                if rest[:1] == "の" and rest[1:2] in _KANJI_DIGITS:
-                    break  # a sub-article we do not have a page for
+                # 第七百七十八条の四 must not link to 第七百七十八条 when only the
+                # parent has a page; the tail allowlist refuses "の四".
+                if not _SINGLE_ARTICLE_TAIL.fullmatch(compact[len(alias):]):
+                    break
                 target = alias_to_num[alias]
                 break
         if target == self_num:

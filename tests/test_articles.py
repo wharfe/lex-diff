@@ -1690,3 +1690,184 @@ def test_parallel_provisions_amended_together_are_not_a_move():
     pages = {p["article_num"]: p for p in _build(entries, tree)["articles"]}
     assert pages["26_3"]["latest_change"] is not None
     assert pages["27_6"]["latest_change"] is not None
+
+
+# #24: the alias table is built from display_num ("第306条") as well as the
+# label, so a reference written in Arabic numerals links like a kanji one.
+def test_build_alias_table_includes_display_num():
+    pages = {
+        "306": {"label": "第三百六条", "display_num": "第306条"},
+        "308_2": {"label": "第三百八条の二", "display_num": "第308条の2"},
+    }
+    aliases = articles.build_alias_table(pages)
+    assert aliases["第306条"] == "306"
+    assert aliases["第308条の2"] == "308_2"
+    assert aliases["第三百六条"] == "306"
+
+
+def test_an_arabic_numeral_reference_links_through_display_num():
+    pages = {
+        "306": {"label": "第三百六条", "display_num": "第306条"},
+        "766": {"label": "第七百六十六条", "display_num": "第766条"},
+    }
+    aliases = articles.build_alias_table(pages)
+    refs = [{"ref": "第306条に定める", "article_num": "306", "context": "c"}]
+    resolved, unresolved = articles.resolve_cross_references(refs, aliases, "766")
+    assert resolved[0]["slug"] == "306"
+    assert unresolved == 0
+
+
+def test_build_alias_table_drops_a_display_num_claimed_by_two_pages():
+    # label and display_num are counted together: an alias claimed by two
+    # pages, whichever field it came from, resolves to neither.
+    pages = {
+        "306": {"label": "第三百六条", "display_num": "第306条"},
+        "999": {"label": "第306条", "display_num": "第999条"},
+    }
+    aliases = articles.build_alias_table(pages)
+    assert "第306条" not in aliases
+    assert aliases["第三百六条"] == "306"
+    assert aliases["第999条"] == "999"
+
+
+def test_an_arabic_sub_article_without_a_page_does_not_link_to_its_parent():
+    pages = {"778": {"label": "第七百七十八条", "display_num": "第778条"}}
+    aliases = articles.build_alias_table(pages)
+    refs = [{"ref": "第778条の4", "article_num": "", "context": "c"}]
+    resolved, unresolved = articles.resolve_cross_references(refs, aliases, "306")
+    assert resolved[0]["has_page"] is False
+    assert unresolved == 1
+
+
+def test_an_arabic_longer_sub_article_does_not_link_to_a_shorter_one():
+    # 第30条の1 is a prefix of 第30条の10 with nothing in between, so a
+    # number that keeps going after the alias is another article.
+    pages = {"30_1": {"label": "第三十条の一", "display_num": "第30条の1"}}
+    aliases = articles.build_alias_table(pages)
+    refs = [{"ref": "第30条の10", "article_num": "", "context": "c"}]
+    resolved, unresolved = articles.resolve_cross_references(refs, aliases, "306")
+    assert resolved[0]["has_page"] is False
+    assert unresolved == 1
+
+
+def test_a_kanji_longer_sub_article_does_not_link_to_a_shorter_one():
+    aliases = {"第七百七十八条の四": "778_4"}
+    refs = [{"ref": "第七百七十八条の四十", "article_num": "", "context": "c"}]
+    resolved, _ = articles.resolve_cross_references(refs, aliases, "306")
+    assert resolved[0]["has_page"] is False
+
+
+def test_an_arabic_multi_article_reference_is_not_linked():
+    pages = {
+        "7": {"label": "第七条", "display_num": "第7条"},
+        "8": {"label": "第八条", "display_num": "第8条"},
+    }
+    aliases = articles.build_alias_table(pages)
+    refs = [{"ref": "第7条から第8条まで", "article_num": "", "context": "c"}]
+    resolved, _ = articles.resolve_cross_references(refs, aliases, "306")
+    assert resolved[0]["has_page"] is False
+
+
+# Connectives outside MULTI_ARTICLE_CONNECTIVES (と, the model's free text)
+# still name two articles; a second 第…条 in the ref is enough to say so.
+@pytest.mark.parametrize(
+    "ref", ["第7条と第8条", "第七条と第八条", "第7条及び第８条", "第七条の二とともに第八条"]
+)
+def test_a_reference_naming_two_article_numbers_is_not_linked(ref):
+    aliases = {"第七条": "7", "第7条": "7", "第八条": "8", "第8条": "8", "第七条の二": "7_2"}
+    resolved, unresolved = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": "c"}], aliases, "306"
+    )
+    assert resolved[0]["has_page"] is False
+    assert unresolved == 1
+
+
+def test_a_reference_with_one_article_and_its_paragraph_still_links():
+    aliases = {"第三十条の二": "30_2", "第30条の2": "30_2"}
+    refs = [
+        {"ref": "第三十条の二第一項第三号", "article_num": "", "context": "c"},
+        {"ref": "第30条の2第1項と同様", "article_num": "", "context": "c"},
+    ]
+    resolved, _ = articles.resolve_cross_references(refs, aliases, "306")
+    assert [r["slug"] for r in resolved] == ["30-2", "30-2"]
+
+
+# The reviewer's inputs, verbatim: ノ (pre-war spelling), a space after の,
+# and hyphens all continue the number as surely as の does.
+@pytest.mark.parametrize(
+    "ref",
+    ["第778条ノ4", "第七百七十八条ノ四", "第778条の 4", "第778条の　4",
+     "第778条-4", "第778条‐4", "第778条之4", "第778条の4"],
+)
+def test_a_sub_article_in_any_spelling_does_not_link_to_its_parent(ref):
+    pages = {"778": {"label": "第七百七十八条", "display_num": "第778条"}}
+    aliases = articles.build_alias_table(pages)
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], aliases, "306"
+    )
+    assert resolved[0]["has_page"] is False
+
+
+# codex's inputs, verbatim. Patching one notation at a time failed twice, so
+# the rule is structural: once spaces are gone, anything after the alias that
+# names another 条, or keeps the number going, means no link.
+@pytest.mark.parametrize("ref", ["第7条と第 8条", "第7条と第〇八条", "第30条の1 0"])
+def test_a_reference_with_any_further_article_or_digit_is_not_linked(ref):
+    aliases = {"第7条": "7", "第30条の1": "30_1"}
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], aliases, "306"
+    )
+    assert resolved[0]["has_page"] is False
+
+
+# codex's third input: 以下 / 以降 / 以後 after an article name the articles
+# that follow it too, so the ref is about several articles.
+@pytest.mark.parametrize("ref", ["第7条以下", "第7条以降", "第七条以後"])
+def test_a_reference_to_an_article_and_those_after_it_is_not_linked(ref):
+    aliases = {"第7条": "7", "第七条": "7"}
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "7", "context": ""}], aliases, "306"
+    )
+    assert resolved[0]["has_page"] is False
+
+
+# The allowlist: every tail that links in shipped data (2026-12-09) still
+# links, and a tail of any shape not listed -- including spellings nobody has
+# thought of yet -- does not.
+@pytest.mark.parametrize(
+    "ref",
+    ["第7条", "第7条第1項", "第七条第一項第二号ロ", "第七条第一項各号", "第七条第四項第一号",
+     "第七条の規定により", "第7条に定める", "第7条第2項と同様"],
+)
+def test_a_single_article_tail_links(ref):
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], {"第7条": "7", "第七条": "7"}, "306"
+    )
+    assert resolved[0]["slug"] == "7"
+
+
+@pytest.mark.parametrize(
+    "ref",
+    ["第7条に定める第8条", "第7条まで", "第7条&8", "第7条ないし9", "第七条ただし書の二", "第7条の趣旨",
+     "第7条第1項の2"],
+)
+def test_a_tail_outside_the_allowlist_is_not_linked(ref):
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], {"第7条": "7", "第七条": "7"}, "306"
+    )
+    assert resolved[0]["has_page"] is False
+
+
+# The reviewer's inputs, verbatim: free prose after a particle can still
+# point away from the article it names, so the prose is a closed list too.
+@pytest.mark.parametrize(
+    "ref",
+    ["第7条の規定以下", "第7条とそれ以降", "第7条とその次の規定", "第7条に続く規定",
+     "第7条ではなく次の規定", "第7条を除く全ての規定", "第7条に相当する会社法の規定",
+     "第7条と同旨の旧法の規定", "第七条と捌條", "第7条とⅧ", "第7条と⑧", "第7条と拾"],
+)
+def test_prose_outside_the_closed_list_is_not_linked(ref):
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], {"第7条": "7", "第七条": "7"}, "306"
+    )
+    assert resolved[0]["has_page"] is False
