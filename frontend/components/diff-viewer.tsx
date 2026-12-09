@@ -6,6 +6,8 @@ import { ArticleDiff, TableChange } from "@/lib/types";
 import { DiffLine } from "@/components/diff-line";
 import { PENDING_MAIN_SECTION_NOTE, PENDING_NO_MAIN_CHANGE } from "@/lib/pending";
 import { TABLE_NOTE_WITHHELD } from "@/lib/table-changes";
+import { STAGED_NOTE_WITHHELD, hidesAnnotation } from "@/lib/readings";
+import { StagedReadingNote } from "@/components/staged-reading-note";
 
 function TypeBadge({ type }: { type: ArticleDiff["type"] }) {
   const styles = {
@@ -30,6 +32,19 @@ function TypeBadge({ type }: { type: ArticleDiff["type"] }) {
 
 function AnnotationCard({ diff }: { diff: ArticleDiff }) {
   const { annotation } = diff;
+  if (diff.staged_readings && diff.staged_readings.length > 0) {
+    // The note was written about the article as amended, which this version
+    // does not yet have (docs/staged-readings/spec.md). The table wording
+    // wins when both apply: it is the older rule and covers the card.
+    return (
+      <div className="bg-[var(--muted)] border-b border-[var(--border)] px-4 py-3 space-y-3">
+        <StagedReadingNote readings={diff.staged_readings} where="diff" />
+        <p className="text-[13px] leading-[22px] opacity-70">
+          {diff.annotation_withheld === "table" ? TABLE_NOTE_WITHHELD : STAGED_NOTE_WITHHELD}
+        </p>
+      </div>
+    );
+  }
   if (!annotation) {
     if (diff.annotation_withheld !== "table") return null;
     return (
@@ -114,7 +129,7 @@ export function ArticleDiffCard({
             </span>
           )}
           <span className="font-mono font-medium text-[14px]">{title}</span>
-          {diff.annotation?.plain_summary && (
+          {diff.annotation?.plain_summary && !hidesAnnotation(diff) && (
             <span className="text-[13px] opacity-50 hidden lg:inline ml-2">
               — {diff.annotation.plain_summary}
             </span>

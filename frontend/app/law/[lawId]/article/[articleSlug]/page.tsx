@@ -9,6 +9,8 @@ import { ArticleLinks } from "@/components/article-links";
 import { ArticleDiffTracking } from "@/components/article-diff-tracking";
 import { BreadcrumbJsonLd } from "@/components/breadcrumb-jsonld";
 import { jpDate } from "@/lib/format";
+import { STAGED_NOTE_WITHHELD } from "@/lib/readings";
+import { StagedReadingNote } from "@/components/staged-reading-note";
 
 export function generateStaticParams() {
   const params = getArticleParams();
@@ -115,6 +117,10 @@ export default async function ArticlePageRoute({
         displayNum={article.display_num}
       />
 
+      {article.current_readings && (
+        <StagedReadingNote readings={article.current_readings} where="article" />
+      )}
+
       {article.latest_change && (
         <ArticleLatestChange
           change={article.latest_change}
@@ -133,13 +139,17 @@ export default async function ArticlePageRoute({
           <h2 className="text-[14px] font-bold mb-2">この条文は何をする条文か</h2>
           {article.current_summary ? (
             <p className="leading-[26px]">{article.current_summary.text}</p>
+          ) : article.current_readings ? (
+            // Not "未収録": the description exists, and is withheld because it
+            // assumes an article this version lacks.
+            <p className="text-[13px] opacity-70">{STAGED_NOTE_WITHHELD}</p>
           ) : (
             <p className="text-[13px] opacity-70">
               現行本文に対応する解説は未収録です。
               {/* Pointing at the history is false when every card there was
                   withheld for holding a table (#56). Keyed on the flag, as
                   the history card is, not on an empty description. */}
-              {article.changes.some((c) => c.description_withheld !== "table") &&
+              {article.changes.some((c) => !c.description_withheld) &&
                 "収録済み改正時点の説明は改正履歴で確認できます。"}
             </p>
           )}

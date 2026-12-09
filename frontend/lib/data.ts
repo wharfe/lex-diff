@@ -1,6 +1,7 @@
 import { ArticleDiff, ArticlePage, LawArticles, LawDiffData, LawTimeline } from "./types";
 import fs from "fs";
 import { isChangedLine } from "./diff-lines";
+import { assertStagedReadings } from "./readings";
 import path from "path";
 
 const DATA_DIR = path.join(process.cwd(), "public", "data");
@@ -22,7 +23,14 @@ export function getDiffIds(): string[] {
 export function getDiffData(diffId: string): LawDiffData {
   const filePath = path.join(DATA_DIR, `${diffId}.json`);
   const raw = fs.readFileSync(filePath, "utf-8");
-  return JSON.parse(raw) as LawDiffData;
+  const data = JSON.parse(raw) as LawDiffData;
+  for (const d of data.diffs) {
+    assertStagedReadings(d.staged_readings, d.paragraphs_after.map((p) => p.text).join("\n"), {
+      where: `${diffId} ${d.article_num}`,
+      isSuppl: Boolean(d.is_suppl),
+    });
+  }
+  return data;
 }
 
 const latestChangeDiffCache = new Map<string, LawDiffData>();
@@ -87,7 +95,15 @@ export function getArticleLawIds(): string[] {
 
 export function getArticleData(lawId: string): LawArticles {
   const raw = fs.readFileSync(path.join(ARTICLE_DIR, `${lawId}.json`), "utf-8");
-  return JSON.parse(raw) as LawArticles;
+  const data = JSON.parse(raw) as LawArticles;
+  for (const page of data.articles) {
+    assertStagedReadings(
+      page.current_readings,
+      page.current.paragraphs.map((p) => p.text).join("\n"),
+      { where: `${lawId} ${page.article_num}`, isSuppl: false, status: page.current.status }
+    );
+  }
+  return data;
 }
 
 /** Every (lawId, articleSlug) that ships. The slug is read, never derived:
