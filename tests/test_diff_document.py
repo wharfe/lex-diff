@@ -55,3 +55,64 @@ def test_build_diff_document_refuses_an_unlisted_revision():
     after = _law([_article("1", "新")], "X_20260401")
     with pytest.raises(ValueError, match="does not list"):
         diff.build_diff_document("X", "2026-03-31", "2026-04-01", before, after, [])
+
+
+# Staged readings (docs/staged-readings/spec.md): the after snapshot decides.
+
+READING_SENTENCE = "この間における第一条の規定の適用については、同条中「第五条の二」とあるのは「第五条」とする。"
+ENTRY = {
+    "law_id": "X", "article_num": "1", "xs": ["第五条の二"],
+    "refs": [{"label": "第五条の二", "article": "5_2", "paragraph": None}],
+    "suppl": {"amend_law_num": "令和八年六月五日法律第三〇号", "kind": "article", "num": "4"},
+    "sentence": READING_SENTENCE, "law_revision_ids": ["X_20260401"], "confirmed_on": "2026-12-09",
+}
+
+
+def _with_suppl(law):
+    law["law_full_text"]["children"][0]["children"].append(
+        {"tag": "SupplProvision", "attr": {"AmendLawNum": "令和八年六月五日法律第三〇号"},
+         "children": [{"tag": "Article", "attr": {"Num": "4"}, "children": [
+             {"tag": "Paragraph", "attr": {"Num": "1"}, "children": [
+                 {"tag": "ParagraphSentence", "attr": {}, "children": [
+                     {"tag": "Sentence", "attr": {}, "children": [READING_SENTENCE]}]}]}]}]})
+    return law
+
+
+def _reading_pair():
+    before = _law([_article("1", "旧")], "X_20260331")
+    after = _with_suppl(_law([_article("1", "第五条の二の規定による。")], "X_20260401"))
+    return before, after
+
+
+def test_staged_reading_attached_to_the_main_entry():
+    before, after = _reading_pair()
+    doc = diff.build_diff_document("X", "2026-03-31", "2026-04-01", before, after, REVS,
+                                   registry_entries=[ENTRY])
+    main = [d for d in doc["diffs"] if not d.get("is_suppl")]
+    assert [d["article_num"] for d in main] == ["1"]
+    assert len(main[0]["staged_readings"]) == 1
+    assert main[0]["staged_readings"][0]["law_num_label"] == "令和8年法律第30号"
+    assert all("staged_readings" not in d for d in doc["diffs"] if d.get("is_suppl"))
+
+
+def test_no_registry_no_key():
+    before, after = _reading_pair()
+    doc = diff.build_diff_document("X", "2026-03-31", "2026-04-01", before, after, REVS)
+    assert all("staged_readings" not in d for d in doc["diffs"])
+
+
+def test_deleted_entry_gets_no_reading():
+    before = _law([_article("1", "第五条の二の規定による。")], "X_20260331")
+    after = _with_suppl(_law([], "X_20260401"))
+    entry = dict(ENTRY)
+    doc = diff.build_diff_document("X", "2026-03-31", "2026-04-01", before, after, REVS,
+                                   registry_entries=[entry])
+    assert all("staged_readings" not in d for d in doc["diffs"])
+
+
+def test_an_unconfirmed_version_in_the_period_is_refused():
+    before, after = _reading_pair()
+    entry = dict(ENTRY, law_revision_ids=["X_other"])
+    with pytest.raises(ValueError, match="law_revision_ids"):
+        diff.build_diff_document("X", "2026-03-31", "2026-04-01", before, after, REVS,
+                                 registry_entries=[entry])

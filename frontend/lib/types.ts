@@ -15,6 +15,17 @@ export interface ArticleAnnotation {
   cross_references: CrossReference[];
 }
 
+/** A registered staged-enforcement reading that holds for this version
+ *  (scripts/readings.py). Wording: lib/readings.ts. */
+export interface StagedReading {
+  refs: { label: string; article: string; paragraph: number | null }[];
+  amend_law_num: string;
+  law_num_label: string;
+  suppl_kind: "article" | "paragraph";
+  suppl_num: string;
+  sentence: string;
+}
+
 export interface ArticleDiff {
   type: "added" | "modified" | "deleted";
   article_num: string;
@@ -30,6 +41,9 @@ export interface ArticleDiff {
   /** "table" when annotate.py gave this entry no note because it holds a
    *  table (#56). Rendered as TABLE_NOTE_WITHHELD, never as a blank. */
   annotation_withheld?: "table";
+  /** The post-amendment text points at an article this version lacks; the
+   *  AI note (written about the article) is hidden wherever it would show. */
+  staged_readings?: StagedReading[];
   /** True when this entry is a 附則 (supplementary provision) of the amending
    * law rather than an article of the main text. e-Gov numbers 附則
    * independently, so its article_num is namespaced
@@ -257,7 +271,7 @@ export interface ArticleChange {
   change_description: string;
   /** "table" when this change has no description because its entry holds a
    *  table (#56); change_description is then empty. */
-  description_withheld?: "table";
+  description_withheld?: "table" | "staged_reading";
   plain_summary: string;
   /** Shown as text on the history card, never as links: a reference written
    *  about an older version of this article may point at a moved provision. */
@@ -295,6 +309,11 @@ export interface ArticlePage {
   former: FormerText | null;
   changes: ArticleChange[];
   related_articles: RelatedArticle[];
+  /** Today's text points at an article today's version lacks. */
+  current_readings?: StagedReading[];
+  /** Set only when a current summary existed and was withheld for those
+   *  readings; otherwise the page says 未収録 as usual. */
+  current_summary_withheld?: "staged_reading";
 }
 
 export interface LawArticles {

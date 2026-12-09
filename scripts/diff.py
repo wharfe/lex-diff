@@ -18,6 +18,13 @@ from collections import Counter
 from difflib import unified_diff
 
 from lawtext import extract_text, walk_tags
+from readings import (
+    body_text,
+    load_registry,
+    refuse_unconfirmed,
+    staged_readings_for,
+    version_view,
+)
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 RAW_DIR = DATA_DIR / "raw"
@@ -707,8 +714,13 @@ def build_diff_document(
     before_data: dict,
     after_data: dict,
     revisions: list[dict],
+    registry_entries=(),
 ) -> dict:
     """The published diff JSON for one pair of snapshots, with no I/O.
+
+    registry_entries are staged_readings.json's entries; the caller loads them
+    so that this stays free of I/O. Each 本則 entry that is in the after
+    snapshot gets the readings that hold for that snapshot (readings.py).
 
     Refusals that delete files (a table changed, nothing changed) stay with the
     caller, which owns the files; this only assembles. Raises ValueError when a
@@ -741,6 +753,18 @@ def build_diff_document(
         source = after_data if d["type"] != "deleted" else before_data
         section_path = find_section_path(source["law_full_text"], num)
         d["section_path"] = section_path or []
+
+    if registry_entries:
+        view = version_view(after_data["law_full_text"], own_id)
+        for d in diffs:
+            if d.get("is_suppl") or d["type"] == "deleted":
+                continue
+            body = body_text(d.get("paragraphs_after") or [])
+            refuse_unconfirmed(view, law_id, d["article_num"], body, registry_entries)
+            found = staged_readings_for(view, law_id, d["article_num"], body,
+                                        registry_entries)
+            if found:
+                d["staged_readings"] = found
 
     # Build output
     stats = compute_stats(diffs)
@@ -856,7 +880,8 @@ def main():
         print(f"Error: {rev_path} does not list revision {own_id!r}. Re-run fetch.py.")
         sys.exit(1)
     output = build_diff_document(
-        law_id, date_before, date_after, before_data, after_data, revisions
+        law_id, date_before, date_after, before_data, after_data, revisions,
+        registry_entries=load_registry()["entries"],
     )
     stats = output["stats"]
 

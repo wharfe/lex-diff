@@ -1900,3 +1900,131 @@ def test_a_flag_beside_a_description_is_rejected():
     doc = _build([_entry("306", annotation_withheld="table")],
                  _tree(_article("306", "第三百六条")))
     assert any("withheld" in e for e in articles.validate_articles(doc))
+
+
+# --- staged readings (docs/staged-readings/spec.md) --------------------------
+
+from readings_tree import make_tree  # noqa: E402
+
+READING_BODY = "第五条の二の規定による。"
+READING_SENTENCE = "この間における第一条の規定の適用については、同条中「第五条の二」とあるのは「第五条」とする。"
+READING_ENTRY = {
+    "law_id": "129AC0000000089", "article_num": "1", "xs": ["第五条の二"],
+    "refs": [{"label": "第五条の二", "article": "5_2", "paragraph": None}],
+    "suppl": {"amend_law_num": "令和八年六月五日法律第三〇号", "kind": "article", "num": "4"},
+    "sentence": READING_SENTENCE, "law_revision_ids": [SOURCE["law_revision_id"]],
+    "confirmed_on": "2026-12-09",
+}
+NOTE = {"refs": READING_ENTRY["refs"], "amend_law_num": "令和八年六月五日法律第三〇号",
+        "law_num_label": "令和8年法律第30号", "suppl_kind": "article", "suppl_num": "4",
+        "sentence": READING_SENTENCE}
+
+
+def _reading_tree(with_target=False):
+    arts = {"1": [READING_BODY]}
+    if with_target:
+        arts["5_2"] = ["準用先"]
+    return make_tree(arts, suppl=[{"amend_law_num": "令和八年六月五日法律第三〇号",
+                                   "articles": {"4": [READING_SENTENCE]}}])
+
+
+def _reading_entry(**over):
+    entry = _entry("1", paragraphs_after=[{"num": "1", "text": READING_BODY}],
+                   annotation={"plain_summary": "1 の説明", "change_description": "1 が変わった",
+                               "cross_references": [{"ref": "第五条の二", "context": "準用先"}]})
+    entry.update(over)
+    return entry
+
+
+def _build_with(entries, tree, registry):
+    changes = articles.collect_changes([_doc("2026-04-01", entries)], "2026-09-22")
+    return articles.build_law_articles("129AC0000000089", "民法", changes, tree, SOURCE,
+                                       registry_entries=registry)
+
+
+def test_today_in_period_gets_the_note_and_no_current_summary():
+    doc = _build_with([_reading_entry()], _reading_tree(), [READING_ENTRY])
+    page = doc["articles"][0]
+    assert page["current_readings"] == [NOTE]
+    assert page["current_summary"] is None
+    assert page["related_articles"] == []
+    # A summary existed and was withheld: the page may say so.
+    assert page["current_summary_withheld"] == "staged_reading"
+
+
+def test_no_summary_to_withhold_means_no_withheld_flag():
+    # Gate3 (Layer 3): the page said 「解説…表示していません」 about a summary
+    # that never existed. No annotation, so nothing was withheld.
+    # The change is described (so the history card stands); only the plain
+    # summary the page would show as current is absent.
+    doc = _build_with([_reading_entry(annotation={"plain_summary": "", "change_description": "1 が変わった",
+                                                  "cross_references": []})],
+                      _reading_tree(), [READING_ENTRY])
+    assert doc["articles"][0]["current_summary"] is None
+    page = doc["articles"][0]
+    assert page["current_readings"] == [NOTE]
+    assert "current_summary_withheld" not in page
+    assert articles.validate_articles(doc) == []
+
+
+def test_no_registry_no_key():
+    doc = _build_with([_reading_entry()], _reading_tree(), [])
+    page = doc["articles"][0]
+    assert "current_readings" not in page
+    assert page["current_summary"]["text"] == "1 の説明"
+
+
+def test_today_past_the_period_keeps_its_summary_even_if_the_latest_entry_had_a_note():
+    # 不動産登記法 第16条: the diff entry carries the note (its own version was in
+    # the period), today's text is past it. Today's summary and links stay.
+    doc = _build_with([_reading_entry(staged_readings=[NOTE])],
+                      _reading_tree(with_target=True), [READING_ENTRY])
+    page = next(p for p in doc["articles"] if p["article_num"] == "1")
+    assert "current_readings" not in page
+    assert page["current_summary"]["text"] == "1 の説明"
+    # ...while the card for that version is withheld.
+    card = page["changes"][0]
+    assert card["description_withheld"] == "staged_reading"
+    assert card["change_description"] == "" and card["plain_summary"] == ""
+    assert card["cross_references"] == []
+
+
+def test_a_staged_card_with_nothing_to_hide_is_not_called_withheld():
+    # Gate3 (codex, round 2): a card with no prose was labelled 「解説…表示し
+    # ていません」. With nothing taken away, the card is not withheld, and
+    # validate_articles stops it as a change with no description.
+    doc = _build_with([_reading_entry(staged_readings=[NOTE], annotation={})],
+                      _reading_tree(with_target=True), [READING_ENTRY])
+    card = doc["articles"][0]["changes"][0]
+    assert "description_withheld" not in card
+    assert any("no description" in e for e in articles.validate_articles(doc))
+
+
+def test_table_flag_wins_over_staged_reading_on_a_card():
+    doc = _build_with([_reading_entry(staged_readings=[NOTE], annotation_withheld="table")],
+                      _reading_tree(with_target=True), [])
+    card = doc["articles"][0]["changes"][0]
+    assert card["description_withheld"] == "table"
+
+
+def test_an_unconfirmed_version_in_the_period_stops_the_run():
+    # A new version mid-period that a person has not confirmed: the note would
+    # silently vanish and the summary come back, so the run stops instead.
+    entry = dict(READING_ENTRY, law_revision_ids=["129AC0000000089_other"])
+    with pytest.raises(ValueError, match="staged_readings.json"):
+        _build_with([_reading_entry()], _reading_tree(), [entry])
+
+
+def test_validate_accepts_staged_reading_and_checks_current_readings():
+    doc = _build_with([_reading_entry(staged_readings=[NOTE])], _reading_tree(), [READING_ENTRY])
+    assert articles.validate_articles(doc) == []
+    page = doc["articles"][0]
+    page["current"]["status"] = "deleted"
+    assert any("current_readings" in e for e in articles.validate_articles(doc))
+    page["current"]["status"] = "present"
+    page["current_readings"] = [dict(NOTE, refs=[])]
+    assert any("current_readings" in e for e in articles.validate_articles(doc))
+    page["current_readings"] = [NOTE]
+    del page["current_readings"]
+    page["current_summary_withheld"] = "staged_reading"
+    assert any("current_summary_withheld" in e for e in articles.validate_articles(doc))

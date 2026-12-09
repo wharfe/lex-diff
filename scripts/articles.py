@@ -23,6 +23,13 @@ from diff import SHIPPED_WITH_TABLE_CHANGES, format_paragraph, find_section_path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fetch import fetch_law_data
+from readings import (
+    body_text,
+    load_registry,
+    refuse_unconfirmed,
+    staged_readings_for,
+    version_view,
+)
 
 JST = ZoneInfo("Asia/Tokyo")
 DATA_DIR = Path(__file__).parent.parent / "data"
@@ -116,6 +123,9 @@ def collect_changes(diff_docs: list[dict], today: str) -> dict[str, list[dict]]:
                     # annotate.py writes it on an entry holding a table (#56);
                     # the only reason a card may have no description.
                     "description_withheld": entry.get("annotation_withheld"),
+                    # The entry's own version was inside a staged-reading
+                    # period; its prose assumes an article that version lacks.
+                    "staged": bool(entry.get("staged_readings")),
                     "cross_references": annotation.get("cross_references", []),
                     "section_path": entry.get("section_path", []),
                     "paragraphs_before": entry.get("paragraphs_before", []),
@@ -486,6 +496,22 @@ def texts_match(paragraphs_after: list[dict], current_paragraphs: list[dict]) ->
     )
 
 
+def _withheld_reason(change: dict) -> str | None:
+    """Why a history card shows no prose. The table flag wins: it is the older
+    rule and its wording already covers the card."""
+    if change["description_withheld"]:
+        return change["description_withheld"]
+    # Withheld only if there is prose to withhold: a card with none must not
+    # be explained as hidden (it then fails validate_articles as undescribed).
+    has_prose = bool((change.get("change_description") or "").strip()
+                     or change.get("plain_summary") or change.get("cross_references"))
+    return "staged_reading" if change.get("staged") and has_prose else None
+
+
+def _staged_only(change: dict) -> bool:
+    return _withheld_reason(change) == "staged_reading"
+
+
 def _card_summary(change: dict) -> str:
     """A history card's note, or "" when it is about neither side of the card.
 
@@ -691,7 +717,8 @@ def _num_sort_key(article_num: str) -> tuple[int, ...]:
 
 
 def build_law_articles(
-    law_id: str, law_title: str, changes: dict[str, list[dict]], law_full_text: dict, source: dict
+    law_id: str, law_title: str, changes: dict[str, list[dict]], law_full_text: dict, source: dict,
+    registry_entries=(),
 ) -> dict:
     """The shipped shape for one law.
 
@@ -701,6 +728,8 @@ def build_law_articles(
     the section path was the last one still coming from the shipped diff.
     """
     index = index_current_articles(law_full_text)
+    view = (version_view(law_full_text, source.get("law_revision_id") or "")
+            if registry_entries else None)
     pages: dict[str, dict] = {}
     # Removed outright (see resolve_current): no page, but listed, so the
     # shipped-data tests can tell a legitimate absence from a dropped page.
@@ -712,6 +741,11 @@ def build_law_articles(
             removed.append(num)
             continue
         current_text = "".join(p["text"] for p in current["paragraphs"])
+        current_readings = []
+        if view is not None and current["status"] == "present":
+            body = body_text(current["paragraphs"])
+            refuse_unconfirmed(view, law_id, num, body, registry_entries)
+            current_readings = staged_readings_for(view, law_id, num, body, registry_entries)
 
         # The gate. The note and the body must be the same version, and the note
         # must not name a penalty the body no longer carries.
@@ -735,6 +769,15 @@ def build_law_articles(
         # current text" (spec N1-N4). Only a date and a diff id are shipped; the
         # frontend reads the lines from that diff, so a regenerated diff cannot
         # leave a stale copy here.
+        # Only a summary that existed and was taken away may be described as
+        # withheld; saying so about one that never existed is a false claim.
+        summary_withheld = bool(current_readings) and current_summary is not None
+        if current_readings:
+            # Today's text points at an article today's version lacks: a
+            # description written about the article as amended is not about
+            # this version (spec: 注記と同じ条の AI 解説).
+            current_summary = None
+
         latest_change = (
             {"diff_id": latest["diff_id"], "enforcement_date": latest["enforcement_date"]}
             if not is_tombstone
@@ -756,6 +799,8 @@ def build_law_articles(
             }
 
         pages[num] = {
+            **({"current_readings": current_readings} if current_readings else {}),
+            **({"current_summary_withheld": "staged_reading"} if summary_withheld else {}),
             "article_num": num,
             "slug": article_slug(num),
             "display_num": display_num(num),
@@ -796,9 +841,9 @@ def build_law_articles(
                     # The card's time label reads this; it must never be
                     # re-derived from `type` on the TypeScript side.
                     "summary_basis": c["summary_basis"],
-                    "change_description": c["change_description"],
-                    **({"description_withheld": c["description_withheld"]}
-                       if c["description_withheld"] else {}),
+                    "change_description": "" if _staged_only(c) else c["change_description"],
+                    **({"description_withheld": _withheld_reason(c)}
+                       if _withheld_reason(c) else {}),
                     # Kept even when it cannot be the current description: on a
                     # history card it is a dated claim, which is true -- but
                     # only if it is true of the version the card is dated to.
@@ -806,13 +851,13 @@ def build_law_articles(
                     # under a change_description saying that amendment renamed
                     # 懲役 to 拘禁刑. change_description is the diff's own prose
                     # and stays; the note goes.
-                    "plain_summary": _card_summary(c),
+                    "plain_summary": "" if _staged_only(c) else _card_summary(c),
                     # Plain text on the card, never links. A reference written
                     # about an older version of this article may point at an
                     # article that has since moved.
                     "cross_references": [
                         {"ref": r.get("ref", ""), "context": r.get("context", "")}
-                        for r in c["cross_references"]
+                        for r in ([] if _staged_only(c) else c["cross_references"])
                     ],
                 }
                 for c in history
@@ -926,10 +971,24 @@ def validate_articles(doc: dict) -> list[str]:
             errors.append(f"{num}: no label in today's text")
         if not page.get("changes"):
             errors.append(f"{num}: no changes")
+        readings = page.get("current_readings")
+        if readings is not None:
+            if page.get("current", {}).get("status") != "present":
+                errors.append(f"{num}: current_readings on a page that is not present")
+            if not readings or any(not r.get("refs") or not r.get("sentence") for r in readings):
+                errors.append(f"{num}: current_readings without refs or sentence")
+            if page.get("current_summary") is not None or page.get("related_articles"):
+                errors.append(f"{num}: current_readings beside a current summary or links")
+        withheld_summary = page.get("current_summary_withheld")
+        if withheld_summary is not None and (
+                withheld_summary != "staged_reading" or not readings
+                or page.get("current_summary") is not None):
+            errors.append(f"{num}: current_summary_withheld without current_readings, "
+                          "or beside a current summary")
         for change in page.get("changes", []):
             described = bool((change.get("change_description") or "").strip())
             withheld = change.get("description_withheld")
-            if withheld not in (None, "table"):
+            if withheld not in (None, "table", "staged_reading"):
                 errors.append(f"{num}: unknown description_withheld {withheld!r}")
             elif withheld and described:
                 errors.append(f"{num}: a change is withheld and described at once")
@@ -1044,6 +1103,8 @@ def main():
         sys.exit(5)
 
     today = datetime.datetime.now(JST).date().isoformat()
+    # Once per run; build_law_articles stops on a version nobody confirmed.
+    registry_entries = load_registry()["entries"]
     built: dict[str, dict] = {}
 
     for law_id in law_ids:
@@ -1106,7 +1167,8 @@ def main():
             "law_revision_id": revision.get("law_revision_id", ""),
             "amendment_enforcement_date": revision.get("amendment_enforcement_date", ""),
         }
-        doc = build_law_articles(law_id, law_title, changes, law_full_text, source)
+        doc = build_law_articles(law_id, law_title, changes, law_full_text, source,
+                                 registry_entries=registry_entries)
         errors = validate_articles(doc)
         if errors:
             for e in errors:
