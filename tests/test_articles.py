@@ -1690,3 +1690,79 @@ def test_parallel_provisions_amended_together_are_not_a_move():
     pages = {p["article_num"]: p for p in _build(entries, tree)["articles"]}
     assert pages["26_3"]["latest_change"] is not None
     assert pages["27_6"]["latest_change"] is not None
+
+
+# #24: the alias table is built from display_num ("第306条") as well as the
+# label, so a reference written in Arabic numerals links like a kanji one.
+def test_build_alias_table_includes_display_num():
+    pages = {
+        "306": {"label": "第三百六条", "display_num": "第306条"},
+        "308_2": {"label": "第三百八条の二", "display_num": "第308条の2"},
+    }
+    aliases = articles.build_alias_table(pages)
+    assert aliases["第306条"] == "306"
+    assert aliases["第308条の2"] == "308_2"
+    assert aliases["第三百六条"] == "306"
+
+
+def test_an_arabic_numeral_reference_links_through_display_num():
+    pages = {
+        "306": {"label": "第三百六条", "display_num": "第306条"},
+        "766": {"label": "第七百六十六条", "display_num": "第766条"},
+    }
+    aliases = articles.build_alias_table(pages)
+    refs = [{"ref": "第306条に定める", "article_num": "306", "context": "c"}]
+    resolved, unresolved = articles.resolve_cross_references(refs, aliases, "766")
+    assert resolved[0]["slug"] == "306"
+    assert unresolved == 0
+
+
+def test_build_alias_table_drops_a_display_num_claimed_by_two_pages():
+    # label and display_num are counted together: an alias claimed by two
+    # pages, whichever field it came from, resolves to neither.
+    pages = {
+        "306": {"label": "第三百六条", "display_num": "第306条"},
+        "999": {"label": "第306条", "display_num": "第999条"},
+    }
+    aliases = articles.build_alias_table(pages)
+    assert "第306条" not in aliases
+    assert aliases["第三百六条"] == "306"
+    assert aliases["第999条"] == "999"
+
+
+def test_an_arabic_sub_article_without_a_page_does_not_link_to_its_parent():
+    pages = {"778": {"label": "第七百七十八条", "display_num": "第778条"}}
+    aliases = articles.build_alias_table(pages)
+    refs = [{"ref": "第778条の4", "article_num": "", "context": "c"}]
+    resolved, unresolved = articles.resolve_cross_references(refs, aliases, "306")
+    assert resolved[0]["has_page"] is False
+    assert unresolved == 1
+
+
+def test_an_arabic_longer_sub_article_does_not_link_to_a_shorter_one():
+    # 第30条の1 is a prefix of 第30条の10 with nothing in between, so a
+    # number that keeps going after the alias is another article.
+    pages = {"30_1": {"label": "第三十条の一", "display_num": "第30条の1"}}
+    aliases = articles.build_alias_table(pages)
+    refs = [{"ref": "第30条の10", "article_num": "", "context": "c"}]
+    resolved, unresolved = articles.resolve_cross_references(refs, aliases, "306")
+    assert resolved[0]["has_page"] is False
+    assert unresolved == 1
+
+
+def test_a_kanji_longer_sub_article_does_not_link_to_a_shorter_one():
+    aliases = {"第七百七十八条の四": "778_4"}
+    refs = [{"ref": "第七百七十八条の四十", "article_num": "", "context": "c"}]
+    resolved, _ = articles.resolve_cross_references(refs, aliases, "306")
+    assert resolved[0]["has_page"] is False
+
+
+def test_an_arabic_multi_article_reference_is_not_linked():
+    pages = {
+        "7": {"label": "第七条", "display_num": "第7条"},
+        "8": {"label": "第八条", "display_num": "第8条"},
+    }
+    aliases = articles.build_alias_table(pages)
+    refs = [{"ref": "第7条から第8条まで", "article_num": "", "context": "c"}]
+    resolved, _ = articles.resolve_cross_references(refs, aliases, "306")
+    assert resolved[0]["has_page"] is False

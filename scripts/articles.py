@@ -539,25 +539,30 @@ def summary_is_safe(summary: str, text: str, *, historical: bool = False) -> boo
 
 
 def build_alias_table(pages: dict[str, dict]) -> dict[str, str]:
-    """Japanese article label -> article_num, for this law only.
+    """Article label or display_num -> article_num, for this law only.
 
-    A label claimed by more than one page is ambiguous and must not resolve
+    Both spellings go in (spec §7): the label is kanji (第三百六条), the
+    display_num Arabic (第306条), and a reference written either way should
+    reach the same page.
+
+    An alias claimed by more than one page is ambiguous and must not resolve
     to either: a deleted article's label comes from the range node that
     absorbed it, so e.g. 民法 753 and 754 both carry the label of "753:754"'s
-    title. An ambiguous alias may never produce a link.
+    title. Labels and display_nums are counted together, so a clash between
+    one page's label and another's display_num drops it too. An ambiguous
+    alias may never produce a link.
     """
-    by_label: dict[str, list[str]] = {}
+    by_alias: dict[str, set[str]] = {}
     for num, p in pages.items():
-        label = p.get("label")
-        if label:
-            by_label.setdefault(label, []).append(num)
-    return {label: nums[0] for label, nums in by_label.items() if len(nums) == 1}
+        for alias in (p.get("label"), p.get("display_num")):
+            if alias:
+                by_alias.setdefault(alias, set()).add(num)
+    return {alias: next(iter(nums)) for alias, nums in by_alias.items() if len(nums) == 1}
 
 
 # An article number continues after の only with a numeral: 第七百七十八条の四
-# is another article, 第七百七十八条の規定 is the same one.
-# Kanji today; Arabic too, so that adding display_num ("第778条の4") to the
-# alias table later cannot make 第778条の4 resolve to 第778条.
+# is another article, 第七百七十八条の規定 is the same one. Arabic counts too,
+# so that display_num ("第778条の4") cannot make 第778条の4 resolve to 第778条.
 _KANJI_DIGITS = set("一二三四五六七八九十百千0123456789０１２３４５６７８９")
 
 # How statutory Japanese joins article numbers. A ref containing any of these
@@ -633,6 +638,10 @@ def resolve_cross_references(
                 rest = label[len(alias):]
                 if rest[:1] == "の" and rest[1:2] in _KANJI_DIGITS:
                     break  # a sub-article we do not have a page for
+                # An alias that ends in a numeral is a prefix of a longer
+                # number: 第三十条の一 of 第三十条の十, 第30条の1 of 第30条の10.
+                if alias[-1:] in _KANJI_DIGITS and rest[:1] in _KANJI_DIGITS:
+                    break  # the number goes on: another article
                 target = alias_to_num[alias]
                 break
         if target == self_num:
