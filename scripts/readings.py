@@ -311,6 +311,104 @@ def shipped_law_ids(frontend_dir: Path = FRONTEND_DIR) -> set[str]:
     return {p.name.split("_")[0] for p in frontend_dir.glob("*_*_*.json")}
 
 
+# ------------------------------------------------------------------ backfill
+
+
+def backfill_doc(doc: dict, after_data: dict, entries) -> dict:
+    """A shipped diff with staged_readings recomputed, nothing else changed.
+
+    Stops when the snapshot is not the diff's own after-version, or when any
+    本則 entry's text differs from what that snapshot gives: the note would be
+    judged against text the page does not show.
+    """
+    from diff import find_articles  # noqa: PLC0415
+
+    rid = (after_data.get("revision_info") or {}).get("law_revision_id")
+    if rid != doc["revision_after"]["law_revision_id"]:
+        raise ValueError(f"revision {rid!r} is not the diff's own "
+                         f"{doc['revision_after']['law_revision_id']!r}")
+    tree = after_data["law_full_text"]
+    raw = {a["num"]: a for a in find_articles(tree) if not a.get("is_suppl")}
+    view = version_view(tree, rid)
+    law_id = doc.get("law_id") or rid.split("_")[0]
+    out = json.loads(json.dumps(doc))
+    for d in out["diffs"]:
+        if d.get("is_suppl") or d["type"] == "deleted":
+            continue
+        num = d["article_num"]
+        if num not in raw or raw[num]["paragraphs"] != d.get("paragraphs_after"):
+            raise ValueError(f"{num}: paragraphs_after differs from the snapshot")
+        body = body_text(d["paragraphs_after"])
+        refuse_unconfirmed(view, law_id, num, body, entries)
+        found = staged_readings_for(view, law_id, num, body, entries)
+        if found:
+            d["staged_readings"] = found
+        else:
+            d.pop("staged_readings", None)
+    return out
+
+
+# ------------------------------------------------------------------ scan
+
+_READING = re.compile(r"「([^「」]+)」とあるのは")
+_REF_IN_TEXT = re.compile(rf"第{_KANJI_NUM}条(?:の{_KANJI_NUM})*(?:第{_KANJI_NUM}項)?")
+
+
+def _absent_labels(view: dict, x: str) -> list[str]:
+    """The 条・項 cited inside x that this version does not have."""
+    out = []
+    for label in _REF_IN_TEXT.findall(x):
+        ref = parse_ref_label(label)
+        if ref and not ref_present(view, *ref):
+            out.append(label)
+    return out
+
+
+def scan_candidates(view: dict, law_id: str, bodies: dict[str, str]) -> list[dict]:
+    """附則 readings whose X sits in a 本則 article and cites something absent.
+
+    Taken from the 附則 side, so a case nobody registered still surfaces.
+    """
+    found = []
+    for key, sentences in view["suppl"].items():
+        aln, kind, num = key.split("|")
+        for sentence in sentences:
+            for x in dict.fromkeys(_READING.findall(sentence)):
+                absent = _absent_labels(view, x)
+                if not absent:
+                    continue
+                where = sorted(n for n, b in bodies.items() if x in b)
+                if where:
+                    found.append({"law_id": law_id, "amend_law_num": aln, "kind": kind,
+                                  "num": num, "x": x, "articles": where, "absent": absent,
+                                  "law_revision_id": view["law_revision_id"]})
+    return found
+
+
+def _candidate_key(c: dict) -> tuple:
+    return (c["law_id"], c["amend_law_num"], c["kind"], c["num"], c["x"])
+
+
+def scan_report(candidates: list[dict], registry: dict, versions) -> list[str]:
+    """Problems --scan exits 1 on. `versions` is [(view, law_id, bodies)]."""
+    known = {(e["law_id"], e["suppl"]["amend_law_num"], e["suppl"]["kind"], e["suppl"]["num"], x)
+             for e in registry["entries"] for x in e["xs"]}
+    known |= {_candidate_key(r) for r in registry["rejected"]}
+    problems = []
+    for c in candidates:
+        if _candidate_key(c) not in known:
+            problems.append(
+                f"unregistered: {c['law_id']} {c['law_revision_id']} 本則 {','.join(c['articles'])} "
+                f"「{c['x']}」 ({c['amend_law_num']} 附則 {c['kind']} {c['num']}; "
+                f"absent {'・'.join(c['absent'])})")
+    for view, law_id, bodies in versions:
+        for num, body in bodies.items():
+            for e in unconfirmed(view, law_id, num, body, registry["entries"]):
+                problems.append(f"unconfirmed: {law_id} {num} version {view['law_revision_id']} "
+                                f"meets the reading of {e['suppl']['amend_law_num']} but is not listed")
+    return problems
+
+
 # ------------------------------------------------------------------ fixtures
 
 
@@ -362,7 +460,146 @@ def dump_fragment(raw_path: Path, article_num: str) -> dict:
     }
 
 
+# ------------------------------------------------------------------ CLI
+
+DIFFS_DIR = ROOT / "data" / "diffs"
+RAW_DIR = ROOT / "data" / "raw"
+USAGE = """usage:
+  readings.py --validate
+  readings.py --add LAW_ID ARTICLE_NUM AMEND_LAW_NUM KIND NUM RAW_JSON...
+  readings.py --backfill
+  readings.py --scan
+  readings.py --dump-fragment RAW_JSON ARTICLE_NUM"""
+
+
+def shipped_diffs(law_id: str) -> list[Path]:
+    return sorted(FRONTEND_DIR.glob(f"{law_id}_????-??-??_????-??-??.json"))
+
+
+def raw_for(doc: dict, law_id: str) -> Path | None:
+    """The after snapshot of a shipped diff: pending.py's copy for a pending diff."""
+    name = f"{law_id}_{doc['date_after']}.json"
+    dirs = [RAW_DIR / "pending", RAW_DIR] if "pending" in doc else [RAW_DIR, RAW_DIR / "pending"]
+    return next((d / name for d in dirs if (d / name).exists()), None)
+
+
+def main_bodies(tree: dict) -> dict[str, str]:
+    from diff import find_articles  # noqa: PLC0415
+
+    return {a["num"]: body_text(a["paragraphs"]) for a in find_articles(tree)
+            if not a.get("is_suppl")}
+
+
+def _write(path: Path, data: dict) -> None:
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def cmd_add(law_id: str, article_num: str, aln: str, kind: str, num: str,
+            raws: list[str]) -> int:
+    """A template for a person to check and complete (refs stay empty)."""
+    ids, sentence, xs = [], None, []
+    for raw in raws:
+        data = json.loads(Path(raw).read_text())
+        rid = data["revision_info"]["law_revision_id"]
+        view = version_view(data["law_full_text"], rid)
+        body = main_bodies(data["law_full_text"]).get(article_num, "")
+        hits = [s for s in view["suppl"].get(_suppl_key(aln, kind, num), [])
+                if "とあるのは" in s and article_title(article_num) in s]
+        if len(hits) != 1:
+            print(f"error: {raw}: {len(hits)} reading sentences name {article_title(article_num)}")
+            return 1
+        if sentence not in (None, hits[0]):
+            print(f"error: {raw}: the sentence differs between versions")
+            return 1
+        sentence = hits[0]
+        xs = [x for x in dict.fromkeys(_READING.findall(sentence))
+              if x in body and _absent_labels(view, x)]
+        ids.append(rid)
+    print(json.dumps({"law_id": law_id, "article_num": article_num, "xs": xs, "refs": [],
+                      "suppl": {"amend_law_num": aln, "kind": kind, "num": num},
+                      "sentence": sentence, "law_revision_ids": ids, "confirmed_on": ""},
+                     ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_backfill() -> int:
+    entries = load_registry()["entries"]
+    changed = 0
+    for law_id in sorted({e["law_id"] for e in entries}):
+        for path in shipped_diffs(law_id):
+            doc = json.loads(path.read_text())
+            raw = raw_for(doc, law_id)
+            if raw is None:
+                print(f"error: {path.name}: no raw snapshot for {doc['date_after']}")
+                return 1
+            after = json.loads(raw.read_text())
+            targets = [path] + [p for p in (DIFFS_DIR / path.name,
+                                            DIFFS_DIR / f"{path.stem}.annotated.json") if p.exists()]
+            for target in targets:
+                current = json.loads(target.read_text())
+                try:
+                    updated = backfill_doc(current, after, entries)
+                except ValueError as e:
+                    print(f"error: {target}: {e}")
+                    return 1
+                if updated != current:
+                    _write(target, updated)
+                    changed += 1
+                    print(f"updated {target.relative_to(ROOT)}")
+    print(f"{changed} file(s) updated")
+    return 0
+
+
+def cmd_scan() -> int:
+    import datetime  # noqa: PLC0415
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+
+    from fetch import fetch_law_data  # noqa: PLC0415
+
+    registry = load_registry()
+    today = datetime.datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+    candidates, versions, problems = [], [], []
+    for law_id in sorted(shipped_law_ids()):
+        trees = {}
+        for path in shipped_diffs(law_id):
+            doc = json.loads(path.read_text())
+            raw = raw_for(doc, law_id)
+            if raw is None:
+                problems.append(f"missing raw: {path.name}")
+                continue
+            data = json.loads(raw.read_text())
+            trees[data["revision_info"]["law_revision_id"]] = data["law_full_text"]
+        try:
+            data = fetch_law_data(law_id, today)
+        except Exception as e:  # noqa: BLE001 - reported, and the scan fails
+            problems.append(f"fetch failed: {law_id} {today}: {e}")
+        else:
+            trees[data["revision_info"]["law_revision_id"]] = data["law_full_text"]
+        for rid, tree in trees.items():
+            view = version_view(tree, rid)
+            bodies = main_bodies(tree)
+            candidates += scan_candidates(view, law_id, bodies)
+            versions.append((view, law_id, bodies))
+    # One line per (case, version) is noise; one per case is enough to act on.
+    seen, unique = set(), []
+    for c in candidates:
+        if _candidate_key(c) not in seen:
+            seen.add(_candidate_key(c))
+            unique.append(c)
+    problems += scan_report(unique, registry, versions)
+    for p in problems:
+        print(p)
+    print(f"{len(versions)} version(s) scanned, {len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
 def main(argv: list[str]) -> int:
+    if argv == ["--backfill"]:
+        return cmd_backfill()
+    if argv == ["--scan"]:
+        return cmd_scan()
+    if argv[:1] == ["--add"] and len(argv) >= 7:
+        return cmd_add(*argv[1:6], argv[6:])
     if argv[:1] == ["--dump-fragment"] and len(argv) == 3:
         print(json.dumps(dump_fragment(Path(argv[1]), argv[2]), ensure_ascii=False, indent=2))
         return 0
@@ -372,7 +609,7 @@ def main(argv: list[str]) -> int:
             print(f"error: {e}")
         print(f"{len(errors)} error(s)")
         return 1 if errors else 0
-    print("usage: readings.py --dump-fragment RAW_JSON ARTICLE_NUM | --validate")
+    print(USAGE)
     return 2
 
 

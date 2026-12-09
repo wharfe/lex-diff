@@ -310,3 +310,107 @@ def test_fragment_keeps_what_version_view_reads():
     assert (a["articles"], a["range_keys"]) == (b["articles"], b["range_keys"])
     assert b["suppl"] and all(a["suppl"][k] == v for k, v in b["suppl"].items())
     assert "令和八年六月五日法律第三〇号|article|4" in b["suppl"]
+
+
+# ---------------------------------------------------------------- backfill and scan
+
+SENT = "この間における第一条の規定の適用については、同条中「第五条の二」とあるのは「第五条」とする。"
+ALN = "令和八年六月五日法律第三〇号"
+ENTRY = {"law_id": "X", "article_num": "1", "xs": ["第五条の二"],
+         "refs": [{"label": "第五条の二", "article": "5_2", "paragraph": None}],
+         "suppl": {"amend_law_num": ALN, "kind": "article", "num": "4"},
+         "sentence": SENT, "law_revision_ids": ["X_R1"], "confirmed_on": "2026-12-09"}
+
+
+def _after(rev="X_R1", with_target=False, body="第五条の二の規定による。"):
+    arts = {"1": [body], "2": ["他の条"]}
+    if with_target:
+        arts["5_2"] = ["準用先"]
+    return {"revision_info": {"law_revision_id": rev},
+            "law_full_text": make_tree(arts, suppl=[{"amend_law_num": ALN, "articles": {"4": [SENT]}}])}
+
+
+def _shipped(body="第五条の二の規定による。", rev="X_R1", **extra):
+    entry = {"type": "modified", "article_num": "1", "is_suppl": False,
+             "paragraphs_after": [{"num": "1", "text": body}],
+             "annotation": {"plain_summary": "説明"}, **extra}
+    other = {"type": "modified", "article_num": "2", "is_suppl": False,
+             "paragraphs_after": [{"num": "1", "text": "他の条"}]}
+    return {"revision_after": {"law_revision_id": rev}, "diffs": [entry, other],
+            "pr_summary": {"title": "t"}}
+
+
+def _strip(doc):
+    doc = copy.deepcopy(doc)
+    for d in doc["diffs"]:
+        d.pop("staged_readings", None)
+    return doc
+
+
+def test_backfill_adds_only_staged_readings():
+    doc = _shipped()
+    out = readings.backfill_doc(doc, _after(), [ENTRY])
+    assert len(out["diffs"][0]["staged_readings"]) == 1
+    assert "staged_readings" not in out["diffs"][1]
+    assert _strip(out) == doc
+    assert "staged_readings" not in doc["diffs"][0]  # input untouched
+
+
+def test_backfill_removes_a_stale_note():
+    doc = readings.backfill_doc(_shipped(), _after(), [ENTRY])
+    out = readings.backfill_doc(doc, _after(), [])
+    assert "staged_readings" not in out["diffs"][0]
+
+
+def test_backfill_refuses_another_version():
+    with pytest.raises(ValueError, match="revision"):
+        readings.backfill_doc(_shipped(rev="X_R0"), _after(), [ENTRY])
+
+
+def test_backfill_refuses_text_that_differs_from_the_shipped_entry():
+    with pytest.raises(ValueError, match="paragraphs"):
+        readings.backfill_doc(_shipped(body="第五条の二の規定による。改"), _after(), [ENTRY])
+
+
+def test_scan_finds_an_x_whose_article_is_absent():
+    a = _after()
+    view = version_view(a["law_full_text"], "X_R1")
+    found = readings.scan_candidates(view, "X", {"1": "第五条の二の規定による。", "2": "他の条"})
+    assert [(c["x"], c["articles"]) for c in found] == [("第五条の二", ["1"])]
+    assert found[0]["amend_law_num"] == ALN and found[0]["kind"] == "article" and found[0]["num"] == "4"
+
+
+def test_scan_ignores_x_whose_article_exists_or_is_not_in_the_text():
+    a = _after(with_target=True)
+    view = version_view(a["law_full_text"], "X_R1")
+    assert readings.scan_candidates(view, "X", {"1": "第五条の二の規定による。"}) == []
+    view = version_view(_after()["law_full_text"], "X_R1")
+    assert readings.scan_candidates(view, "X", {"1": "別の文"}) == []
+
+
+def _cands():
+    view = version_view(_after()["law_full_text"], "X_R1")
+    return readings.scan_candidates(view, "X", {"1": "第五条の二の規定による。"}), view
+
+
+def test_scan_report_flags_an_unknown_candidate():
+    cands, view = _cands()
+    report = readings.scan_report(cands, {"entries": [], "rejected": []}, [])
+    assert len(report) == 1 and "第五条の二" in report[0]
+
+
+def test_scan_report_accepts_registered_and_rejected_candidates():
+    cands, view = _cands()
+    assert readings.scan_report(cands, {"entries": [ENTRY], "rejected": []}, []) == []
+    rejected = {"law_id": "X", "amend_law_num": ALN, "kind": "article", "num": "4",
+                "x": "第五条の二", "reason": "他法令の条"}
+    assert readings.scan_report(cands, {"entries": [], "rejected": [rejected]}, []) == []
+    other = dict(rejected, num="5")
+    assert len(readings.scan_report(cands, {"entries": [], "rejected": [other]}, [])) == 1
+
+
+def test_scan_report_flags_an_unconfirmed_version():
+    view = version_view(_after(rev="X_R2")["law_full_text"], "X_R2")
+    versions = [(view, "X", {"1": "第五条の二の規定による。"})]
+    report = readings.scan_report([], {"entries": [ENTRY], "rejected": []}, versions)
+    assert len(report) == 1 and "X_R2" in report[0]
