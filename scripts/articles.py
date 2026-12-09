@@ -565,6 +565,9 @@ def build_alias_table(pages: dict[str, dict]) -> dict[str, str]:
 # so that display_num ("第778条の4") cannot make 第778条の4 resolve to 第778条.
 _KANJI_DIGITS = set("一二三四五六七八九十百千0123456789０１２３４５６７８９")
 
+# What joins an article number to its sub-number: 第七百七十八条の四, ノ四, 之4, -4.
+_SUB_ARTICLE_JOINTS = set("のノ之-‐－_")
+
 # How statutory Japanese joins article numbers. A ref containing any of these
 # names more than one article, and `startswith` against the alias table would
 # turn the whole phrase into a link to the first of them
@@ -645,7 +648,10 @@ def resolve_cross_references(
                 # itself has no page: 第七百七十八条の四 would otherwise link to
                 # 第七百七十八条. "の" + a kanji numeral continues the number.
                 rest = label[len(alias):]
-                if rest[:1] == "の" and rest[1:2] in _KANJI_DIGITS:
+                # の is the usual joint, but ノ (pre-war), 之 and hyphens join
+                # a sub-number too, and free text can put a space either side.
+                joint = rest.lstrip(" 　")
+                if joint[:1] in _SUB_ARTICLE_JOINTS and joint[1:].lstrip(" 　")[:1] in _KANJI_DIGITS:
                     break  # a sub-article we do not have a page for
                 # An alias that ends in a numeral is a prefix of a longer
                 # number: 第三十条の一 of 第三十条の十, 第30条の1 of 第30条の10.

@@ -1790,3 +1790,19 @@ def test_a_reference_with_one_article_and_its_paragraph_still_links():
     ]
     resolved, _ = articles.resolve_cross_references(refs, aliases, "306")
     assert [r["slug"] for r in resolved] == ["30-2", "30-2"]
+
+
+# The reviewer's inputs, verbatim: ノ (pre-war spelling), a space after の,
+# and hyphens all continue the number as surely as の does.
+@pytest.mark.parametrize(
+    "ref",
+    ["第778条ノ4", "第七百七十八条ノ四", "第778条の 4", "第778条の　4",
+     "第778条-4", "第778条‐4", "第778条之4", "第778条の4"],
+)
+def test_a_sub_article_in_any_spelling_does_not_link_to_its_parent(ref):
+    pages = {"778": {"label": "第七百七十八条", "display_num": "第778条"}}
+    aliases = articles.build_alias_table(pages)
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], aliases, "306"
+    )
+    assert resolved[0]["has_page"] is False
