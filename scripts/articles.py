@@ -563,7 +563,7 @@ def build_alias_table(pages: dict[str, dict]) -> dict[str, str]:
 # An article number continues after の only with a numeral: 第七百七十八条の四
 # is another article, 第七百七十八条の規定 is the same one. Arabic counts too,
 # so that display_num ("第778条の4") cannot make 第778条の4 resolve to 第778条.
-_KANJI_DIGITS = set("一二三四五六七八九十百千0123456789０１２３４５６７８９")
+_KANJI_DIGITS = set("〇一二三四五六七八九十百千0123456789０１２３４５６７８９")
 
 # What joins an article number to its sub-number: 第七百七十八条の四, ノ四, 之4, -4.
 _SUB_ARTICLE_JOINTS = set("のノ之-‐－_")
@@ -607,13 +607,6 @@ MULTI_ARTICLE_CONNECTIVES = (
 )
 
 
-# One article number as a reference writes it: 第七百七十八条, 第778条, 第７条.
-# A ref holding two of them names two articles whatever joins them -- と, or
-# any other word the model chooses that the list above does not have. Only
-# 条 counts: 第三十条の二第一項第三号 is one article and its paragraph.
-_ARTICLE_NUMBER = re.compile("第[" + "".join(sorted(_KANJI_DIGITS)) + "]+条")
-
-
 def _normalise_ref_num(raw: str) -> str:
     """The many shapes an LLM wrote an article number in, as one shape."""
     return raw.replace("-", "_").replace("の", "_").strip()
@@ -635,28 +628,32 @@ def resolve_cross_references(
         target = None
         # A reference that opens with a law name is about another law. One that
         # mentions 附則 is about provisions this page set never covers.
-        names_many = any(c in label for c in MULTI_ARTICLE_CONNECTIVES) or (
-            len(_ARTICLE_NUMBER.findall(label)) > 1
-        )
-        if label.startswith("第") and "附則" not in label and not names_many:
+        names_many = any(c in label for c in MULTI_ARTICLE_CONNECTIVES)
+        # Matched without spaces: free text writes 第 8条 and 第30条の1 0.
+        compact = "".join(label.split())
+        if compact.startswith("第") and "附則" not in compact and not names_many:
             # Longest alias first: 民法 ships 778, 778_2, 778_3 and 778_4 at
             # once, and 第七百七十八条 is a prefix of 第七百七十八条の四.
             for alias in sorted(alias_to_num, key=len, reverse=True):
-                if not label.startswith(alias):
+                if not compact.startswith(alias):
                     continue
-                # Even the longest match can be a prefix when the sub-article
-                # itself has no page: 第七百七十八条の四 would otherwise link to
-                # 第七百七十八条. "の" + a kanji numeral continues the number.
-                rest = label[len(alias):]
-                # の is the usual joint, but ノ (pre-war), 之 and hyphens join
-                # a sub-number too, and free text can put a space either side.
-                joint = rest.lstrip(" 　")
-                if joint[:1] in _SUB_ARTICLE_JOINTS and joint[1:].lstrip(" 　")[:1] in _KANJI_DIGITS:
-                    break  # a sub-article we do not have a page for
-                # An alias that ends in a numeral is a prefix of a longer
-                # number: 第三十条の一 of 第三十条の十, 第30条の1 of 第30条の10.
+                # What follows the alias decides whether the ref is about it.
+                # Enumerating notations failed twice in review (と, then 第 8条
+                # and 第〇八条), so the rules are structural and fail closed:
+                rest = compact[len(alias):]
+                # - another 条 after the alias names another article, however
+                #   its number is written (第七条と第八条). 第三十条の二第一項第三号
+                #   is one article: 項 and 号 are not 条.
+                if "条" in rest:
+                    break
+                # - a joint + numeral is a sub-article we have no page for:
+                #   第七百七十八条の四, ノ四 (pre-war), 之4, -4.
+                if rest[:1] in _SUB_ARTICLE_JOINTS and rest[1:2] in _KANJI_DIGITS:
+                    break
+                # - an alias ending in a numeral followed by more numerals is a
+                #   longer number: 第三十条の一 of 第三十条の十.
                 if alias[-1:] in _KANJI_DIGITS and rest[:1] in _KANJI_DIGITS:
-                    break  # the number goes on: another article
+                    break
                 target = alias_to_num[alias]
                 break
         if target == self_num:

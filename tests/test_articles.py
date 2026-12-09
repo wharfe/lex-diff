@@ -1806,3 +1806,15 @@ def test_a_sub_article_in_any_spelling_does_not_link_to_its_parent(ref):
         [{"ref": ref, "article_num": "", "context": ""}], aliases, "306"
     )
     assert resolved[0]["has_page"] is False
+
+
+# codex's inputs, verbatim. Patching one notation at a time failed twice, so
+# the rule is structural: once spaces are gone, anything after the alias that
+# names another 条, or keeps the number going, means no link.
+@pytest.mark.parametrize("ref", ["第7条と第 8条", "第7条と第〇八条", "第30条の1 0"])
+def test_a_reference_with_any_further_article_or_digit_is_not_linked(ref):
+    aliases = {"第7条": "7", "第30条の1": "30_1"}
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], aliases, "306"
+    )
+    assert resolved[0]["has_page"] is False
