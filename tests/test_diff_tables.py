@@ -348,3 +348,40 @@ def test_a_header_cell_is_not_a_cell():
     (change,) = _doc(before, after)["table_changes"]
     assert (change["cells_added"], change["cells_removed"]) == ([], [])
     assert "+｜種別｜" in change["diff"]
+
+
+def test_a_table_flattened_to_plain_text_is_still_flagged():
+    # Only a TableStruct directly under a Paragraph or Item becomes ｜ rows; one
+    # under a StyleStruct becomes run-together text, so its lines cannot say
+    # it holds a table (Gate3 code-review). The entry says so itself.
+    def art(sentence):
+        a = _article("5", sentence)
+        a["children"][1]["children"].append(
+            {"tag": "StyleStruct", "attr": {}, "children": [_table_struct([["甲", "乙"]])]})
+        return a
+    entries = diff.compute_diff(diff.find_articles(art("旧")), diff.find_articles(art("新")))
+    assert not any("｜" in l for l in entries[0]["lines_after"])
+    assert entries[0].get("holds_table") is True
+    assert diff.table_entry_keys({"diffs": entries}) == {"5"}
+
+
+def test_an_entry_whose_rows_show_the_table_carries_no_extra_key():
+    # Keeps already-shipped and pending diffs byte-identical on rebuild.
+    entries = diff.compute_diff(diff.find_articles(_article("5", "旧", [["甲"]])),
+                                diff.find_articles(_article("5", "新", [["甲"]])))
+    assert "holds_table" not in entries[0]
+
+
+def test_a_suppl_block_flags_a_table_in_a_nested_paragraph():
+    # The block's body is every Paragraph outside an Article, nested ones too
+    # (walk_tags); the table check must cover the same set (Gate3 r2 codex).
+    def block(sentence):
+        para = _article("1", sentence)["children"][1]
+        para["children"].append(
+            {"tag": "StyleStruct", "attr": {}, "children": [_table_struct([["甲"]])]})
+        return {"tag": "SupplProvision", "attr": {"AmendLawNum": AMEND}, "children": [
+            {"tag": "Chapter", "attr": {}, "children": [para]}]}
+    found = diff.find_articles(block("旧"))
+    assert found and found[0]["holds_table"] is True
+    entries = diff.compute_diff(found, diff.find_articles(block("新")))
+    assert entries[0].get("holds_table") is True

@@ -113,6 +113,9 @@ def collect_changes(diff_docs: list[dict], today: str) -> dict[str, list[dict]]:
                     "amendment_law_title": doc["revision_after"]["amendment_law_title"],
                     "change_description": annotation.get("change_description", ""),
                     "plain_summary": annotation.get("plain_summary", ""),
+                    # annotate.py writes it on an entry holding a table (#56);
+                    # the only reason a card may have no description.
+                    "description_withheld": entry.get("annotation_withheld"),
                     "cross_references": annotation.get("cross_references", []),
                     "section_path": entry.get("section_path", []),
                     "paragraphs_before": entry.get("paragraphs_before", []),
@@ -794,6 +797,8 @@ def build_law_articles(
                     # re-derived from `type` on the TypeScript side.
                     "summary_basis": c["summary_basis"],
                     "change_description": c["change_description"],
+                    **({"description_withheld": c["description_withheld"]}
+                       if c["description_withheld"] else {}),
                     # Kept even when it cannot be the current description: on a
                     # history card it is a dated claim, which is true -- but
                     # only if it is true of the version the card is dated to.
@@ -922,7 +927,13 @@ def validate_articles(doc: dict) -> list[str]:
         if not page.get("changes"):
             errors.append(f"{num}: no changes")
         for change in page.get("changes", []):
-            if not (change.get("change_description") or "").strip():
+            described = bool((change.get("change_description") or "").strip())
+            withheld = change.get("description_withheld")
+            if withheld not in (None, "table"):
+                errors.append(f"{num}: unknown description_withheld {withheld!r}")
+            elif withheld and described:
+                errors.append(f"{num}: a change is withheld and described at once")
+            elif not withheld and not described:
                 errors.append(f"{num}: a change has no description")
             if change.get("summary_basis") not in SUMMARY_BASES:
                 errors.append(

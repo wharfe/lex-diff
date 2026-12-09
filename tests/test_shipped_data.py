@@ -66,9 +66,9 @@ def test_a_diffs_proposer_is_its_timeline_entrys():
         ), path.name
 
 
-# Published before same-day laws were named, and withheld from regeneration
-# because a table changed in it (#28). Kept as it was by decision on #23.
-KNOWN_SINGLE_TITLE_SAME_DAY = {"415AC0000000057_2025-03-31_2025-04-01"}
+# Empty since #56 regenerated 415AC0000000057_2025-03-31_2025-04-01, the one
+# diff published before same-day laws were named. Kept for the next one.
+KNOWN_SINGLE_TITLE_SAME_DAY: set[str] = set()
 
 
 def test_a_diff_names_every_law_enforced_that_day():
@@ -560,6 +560,9 @@ EXPECTED_MOVED = {
     *{("325AC0000000201", n) for n in ("77_60", "77_61", "77_62", "77_63")},
     ("345AC0000000048", "42"),  # 第2項 moved to 42条の2
     *{("345AC0000000048", n) for n in ("42_2", "42_3", "42_4")},
+    # 2026-04-01: 旧122の2 (秘密保持命令違反) -> 122の3; 新122の2 is a new
+    # provision (帳簿・報告義務違反の罰金). Checked on the diff text (#56).
+    *{("345AC0000000048", n) for n in ("122_2", "122_3")},
     # 2026-12-01: 旧21 (守秘義務違反の罰金) -> 22, 旧22 (報告違反の過料) -> 24;
     # 新21 is a new provision (罰則 for 解雇等特定不利益取扱い)
     *{("416AC0000000122", n) for n in ("21", "22", "24")},
@@ -585,3 +588,48 @@ def test_the_pages_withheld_as_moved_are_exactly_the_known_moves():
             ):
                 moved.add((doc["law_id"], page["article_num"]))
     assert moved == EXPECTED_MOVED
+
+
+# --- #56: a diff whose tables changed (docs/issue-56/spec.md) -----------------
+# The flag is recomputed from the shipped lines and table_changes, never read
+# back from itself: a page agreeing with its own flag proves nothing.
+
+def test_a_diff_whose_tables_changed_has_no_pr_summary():
+    # Also a diff with no table change but an entry holding a table (Gate3).
+    from annotate import withholds_pr_summary
+    for p in shipped_diffs():
+        d = json.loads(p.read_text())
+        if withholds_pr_summary(d):
+            assert "pr_summary" not in d, p.name
+
+
+def test_an_entry_holding_a_table_has_no_note_and_carries_the_flag():
+    # Every enforced diff, not only those with table_changes: an unchanged
+    # table is still in the lines (Gate2 r2 H1). Pending diffs carry no prose.
+    from diff import table_entry_keys
+    for p in shipped_diffs():
+        d = json.loads(p.read_text())
+        if "pending" in d:
+            continue
+        keys = table_entry_keys(d)
+        for e in d["diffs"]:
+            num = e["article_num"]
+            if num in keys:
+                assert "annotation" not in e, (p.name, num)
+                assert e.get("annotation_withheld") == "table", (p.name, num)
+            else:
+                assert "annotation_withheld" not in e, (p.name, num)
+
+
+def test_an_article_card_is_withheld_exactly_when_its_diff_entry_is():
+    flags = {}
+    for p in shipped_diffs():
+        d = json.loads(p.read_text())
+        for e in d["diffs"]:
+            if not e.get("is_suppl"):
+                flags[(p.stem, e["article_num"])] = e.get("annotation_withheld")
+    for p in shipped_articles():
+        for page in json.loads(p.read_text())["articles"]:
+            for c in page["changes"]:
+                key = (c["diff_id"], page["article_num"])
+                assert c.get("description_withheld") == flags.get(key), (p.name, key)

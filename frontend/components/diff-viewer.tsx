@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArticleDiff, TableChange } from "@/lib/types";
 import { DiffLine } from "@/components/diff-line";
 import { PENDING_MAIN_SECTION_NOTE, PENDING_NO_MAIN_CHANGE } from "@/lib/pending";
+import { TABLE_NOTE_WITHHELD } from "@/lib/table-changes";
 
 function TypeBadge({ type }: { type: ArticleDiff["type"] }) {
   const styles = {
@@ -29,7 +30,14 @@ function TypeBadge({ type }: { type: ArticleDiff["type"] }) {
 
 function AnnotationCard({ diff }: { diff: ArticleDiff }) {
   const { annotation } = diff;
-  if (!annotation) return null;
+  if (!annotation) {
+    if (diff.annotation_withheld !== "table") return null;
+    return (
+      <div className="bg-[var(--muted)] border-b border-[var(--border)] px-4 py-3">
+        <p className="text-[13px] leading-[22px] opacity-70">{TABLE_NOTE_WITHHELD}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-[var(--muted)] border-b border-[var(--border)] px-4 py-4 space-y-2">

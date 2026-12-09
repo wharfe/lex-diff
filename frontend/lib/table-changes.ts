@@ -1,5 +1,10 @@
 import type { LawDiffData, TableChange } from "./types";
 
+/** Shown where an article's AI note would be, when annotate.py withheld it
+ *  because the entry holds a table (#56). The one place this wording lives. */
+export const TABLE_NOTE_WITHHELD =
+  "この条文は表を含むため、AI による説明を付けていません。変更の内容は条文の差分で確認してください。";
+
 /** Table changes no article card already shows (#28).
  *
  *  diff.py writes an Article's own table as ｜cell｜ lines of that article, so
