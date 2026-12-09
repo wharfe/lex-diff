@@ -1766,3 +1766,27 @@ def test_an_arabic_multi_article_reference_is_not_linked():
     refs = [{"ref": "第7条から第8条まで", "article_num": "", "context": "c"}]
     resolved, _ = articles.resolve_cross_references(refs, aliases, "306")
     assert resolved[0]["has_page"] is False
+
+
+# Connectives outside MULTI_ARTICLE_CONNECTIVES (と, the model's free text)
+# still name two articles; a second 第…条 in the ref is enough to say so.
+@pytest.mark.parametrize(
+    "ref", ["第7条と第8条", "第七条と第八条", "第7条及び第８条", "第七条の二とともに第八条"]
+)
+def test_a_reference_naming_two_article_numbers_is_not_linked(ref):
+    aliases = {"第七条": "7", "第7条": "7", "第八条": "8", "第8条": "8", "第七条の二": "7_2"}
+    resolved, unresolved = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": "c"}], aliases, "306"
+    )
+    assert resolved[0]["has_page"] is False
+    assert unresolved == 1
+
+
+def test_a_reference_with_one_article_and_its_paragraph_still_links():
+    aliases = {"第三十条の二": "30_2", "第30条の2": "30_2"}
+    refs = [
+        {"ref": "第三十条の二第一項第三号", "article_num": "", "context": "c"},
+        {"ref": "第30条の2第1項と同様", "article_num": "", "context": "c"},
+    ]
+    resolved, _ = articles.resolve_cross_references(refs, aliases, "306")
+    assert [r["slug"] for r in resolved] == ["30-2", "30-2"]

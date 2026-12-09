@@ -604,6 +604,13 @@ MULTI_ARTICLE_CONNECTIVES = (
 )
 
 
+# One article number as a reference writes it: 第七百七十八条, 第778条, 第７条.
+# A ref holding two of them names two articles whatever joins them -- と, or
+# any other word the model chooses that the list above does not have. Only
+# 条 counts: 第三十条の二第一項第三号 is one article and its paragraph.
+_ARTICLE_NUMBER = re.compile("第[" + "".join(sorted(_KANJI_DIGITS)) + "]+条")
+
+
 def _normalise_ref_num(raw: str) -> str:
     """The many shapes an LLM wrote an article number in, as one shape."""
     return raw.replace("-", "_").replace("の", "_").strip()
@@ -625,7 +632,9 @@ def resolve_cross_references(
         target = None
         # A reference that opens with a law name is about another law. One that
         # mentions 附則 is about provisions this page set never covers.
-        names_many = any(c in label for c in MULTI_ARTICLE_CONNECTIVES)
+        names_many = any(c in label for c in MULTI_ARTICLE_CONNECTIVES) or (
+            len(_ARTICLE_NUMBER.findall(label)) > 1
+        )
         if label.startswith("第") and "附則" not in label and not names_many:
             # Longest alias first: 民法 ships 778, 778_2, 778_3 and 778_4 at
             # once, and 第七百七十八条 is a prefix of 第七百七十八条の四.
