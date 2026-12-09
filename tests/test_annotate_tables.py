@@ -96,3 +96,16 @@ def test_the_related_articles_context_carries_no_table_entry():
     ctx = annotate.related_articles_context(data, diff.table_entry_keys(data))
     assert "｜" not in ctx and "第一条" not in ctx
     assert "第二条: 本文二" in ctx
+
+
+def test_attach_annotations_keeps_staged_readings():
+    # The AI note stays in the data (it is hidden at display time); a rerun of
+    # annotate.py must not drop the readings diff.py wrote beside it.
+    reading = [{"refs": [{"label": "第二十七条の四第二項", "article": "27_4", "paragraph": 2}],
+                "amend_law_num": "令和八年六月五日法律第三〇号", "law_num_label": "令和8年法律第30号",
+                "suppl_kind": "article", "suppl_num": "4", "sentence": "文。"}]
+    data = {"diffs": [_entry("69_4", after=["本文"], staged_readings=list(reading))]}
+    annotate.attach_annotations(data, None, {"69_4": {"plain_summary": "新"}}, withheld=set())
+    e = data["diffs"][0]
+    assert e["staged_readings"] == reading
+    assert e["annotation"] == {"plain_summary": "新"}
