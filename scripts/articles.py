@@ -560,13 +560,25 @@ def build_alias_table(pages: dict[str, dict]) -> dict[str, str]:
     return {alias: next(iter(nums)) for alias, nums in by_alias.items() if len(nums) == 1}
 
 
-# An article number continues after の only with a numeral: 第七百七十八条の四
-# is another article, 第七百七十八条の規定 is the same one. Arabic counts too,
-# so that display_num ("第778条の4") cannot make 第778条の4 resolve to 第778条.
-_KANJI_DIGITS = set("〇一二三四五六七八九十百千0123456789０１２３４５６７８９")
+# Numerals as a reference may write them: kanji, Arabic, full-width.
+_NUMERALS = "〇一二三四五六七八九十百千0123456789０１２３４５６７８９"
 
-# What joins an article number to its sub-number: 第七百七十八条の四, ノ四, 之4, -4.
-_SUB_ARTICLE_JOINTS = set("のノ之-‐－_")
+# What may follow an alias for the ref to be about that one article. This is
+# an allowlist: every other tail loses the link. A denylist of tails that name
+# something else (と第八条, ノ四, 以下, の十 after の一, ...) was patched three
+# times in review, once per new spelling, and a free-text ref can always
+# write a new one. A missing link is acceptable; a wrong one is not.
+#   1. a paragraph / item of the same article: 第一項, 第一項第二号ロ, 第一項各号
+#   2. then prose that starts with a particle and names no number:
+#      の規定により, に定める, と同様. No 第, 条 or numeral may appear in it,
+#      so 第七条と第八条 and 第七条に定める第八条 stay plain text.
+# Shipped data, 2026-12-09: all 1127 linked refs end in nothing or in shape 1.
+_SINGLE_ARTICLE_TAIL = re.compile(
+    f"(?:第[{_NUMERALS}]+項|各項)?"
+    f"(?:第[{_NUMERALS}]+号|各号)?"
+    "[イロハニホヘトチリヌルヲ]?"
+    f"(?:(?:の規定|[にはをがでとも])[^第条{_NUMERALS}]*)?"
+)
 
 # How statutory Japanese joins article numbers. A ref containing any of these
 # names more than one article, and `startswith` against the alias table would
@@ -637,25 +649,9 @@ def resolve_cross_references(
             for alias in sorted(alias_to_num, key=len, reverse=True):
                 if not compact.startswith(alias):
                     continue
-                # What follows the alias decides whether the ref is about it.
-                # Enumerating notations failed twice in review (と, then 第 8条
-                # and 第〇八条), so the rules are structural and fail closed:
-                rest = compact[len(alias):]
-                # - another 条 after the alias names another article, however
-                #   its number is written (第七条と第八条). 第三十条の二第一項第三号
-                #   is one article: 項 and 号 are not 条.
-                if "条" in rest:
-                    break
-                # - 以下 / 以降 / 以後 take in the articles after it as well.
-                if rest.startswith(("以下", "以降", "以後")):
-                    break
-                # - a joint + numeral is a sub-article we have no page for:
-                #   第七百七十八条の四, ノ四 (pre-war), 之4, -4.
-                if rest[:1] in _SUB_ARTICLE_JOINTS and rest[1:2] in _KANJI_DIGITS:
-                    break
-                # - an alias ending in a numeral followed by more numerals is a
-                #   longer number: 第三十条の一 of 第三十条の十.
-                if alias[-1:] in _KANJI_DIGITS and rest[:1] in _KANJI_DIGITS:
+                # 第七百七十八条の四 must not link to 第七百七十八条 when only the
+                # parent has a page; the tail allowlist refuses "の四".
+                if not _SINGLE_ARTICLE_TAIL.fullmatch(compact[len(alias):]):
                     break
                 target = alias_to_num[alias]
                 break

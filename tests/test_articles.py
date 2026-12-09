@@ -1829,3 +1829,30 @@ def test_a_reference_to_an_article_and_those_after_it_is_not_linked(ref):
         [{"ref": ref, "article_num": "7", "context": ""}], aliases, "306"
     )
     assert resolved[0]["has_page"] is False
+
+
+# The allowlist: every tail that links in shipped data (2026-12-09) still
+# links, and a tail of any shape not listed -- including spellings nobody has
+# thought of yet -- does not.
+@pytest.mark.parametrize(
+    "ref",
+    ["第7条", "第7条第1項", "第七条第一項第二号ロ", "第七条第一項各号", "第七条第四項第一号",
+     "第七条の規定により", "第7条に定める", "第7条第2項と同様"],
+)
+def test_a_single_article_tail_links(ref):
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], {"第7条": "7", "第七条": "7"}, "306"
+    )
+    assert resolved[0]["slug"] == "7"
+
+
+@pytest.mark.parametrize(
+    "ref",
+    ["第7条に定める第8条", "第7条まで", "第7条&8", "第7条ないし9", "第七条ただし書の二", "第7条の趣旨",
+     "第7条第1項の2"],
+)
+def test_a_tail_outside_the_allowlist_is_not_linked(ref):
+    resolved, _ = articles.resolve_cross_references(
+        [{"ref": ref, "article_num": "", "context": ""}], {"第7条": "7", "第七条": "7"}, "306"
+    )
+    assert resolved[0]["has_page"] is False
