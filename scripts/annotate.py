@@ -23,6 +23,7 @@ from difflib import SequenceMatcher
 
 from llm import complete_json
 from pending import today_jst
+from diff import appdx_changed as diff_appdx_changed, table_entry_keys
 
 MODEL = "claude-sonnet-5"
 
@@ -304,7 +305,18 @@ def build_pr_summary_prompt(data: dict) -> str:
 JSONのみを出力してください。"""
 
 
-def build_article_annotation_prompt(diff_entry: dict, law_title: str, all_articles_context: str) -> str:
+# Without it the model would explain an article that cites 別表第二 from the
+# article alone, on a day the 別表 itself changed (#56 Gate2 M6). Appended
+# only then, so every other prompt -- and its cache fingerprint -- is unchanged.
+APPDX_NOTE = """
+## 注意: 別表
+同じ日にこの法律の別表も改正されていますが、別表の内容と変更点はここに渡していません。
+条文が別表を参照していても、別表の内容や、別表がどう変わったかは推測せず、別表について書かないでください。
+"""
+
+
+def build_article_annotation_prompt(diff_entry: dict, law_title: str, all_articles_context: str,
+                                    appdx_changed: bool = False) -> str:
     """Build prompt for annotating a single article diff."""
     title = diff_entry.get("title_after") or diff_entry.get("title_before") or ""
     section = " > ".join(diff_entry["section_path"]) if diff_entry["section_path"] else ""
@@ -342,7 +354,7 @@ def build_article_annotation_prompt(diff_entry: dict, law_title: str, all_articl
 
 ## 参考: 関連する他の条文（この法律内）
 {all_articles_context}
-
+{APPDX_NOTE if appdx_changed else ""}
 ## 指示
 
 以下のJSON形式で出力してください：
@@ -513,17 +525,27 @@ def refuses_pending(data: dict, today: str) -> str | None:
     return None
 
 
-def refuses_tables(data: dict) -> str | None:
-    """Why this diff must not get a pr_summary yet, or None (#28).
+def attach_annotations(data: dict, pr_summary: dict | None, annotations: dict,
+                       withheld: set[str]) -> None:
+    """Write the generated prose into the diff, and take out what must not ship.
 
-    diff.py now writes a pair whose tables changed, but the pr_summary prompt
-    is built from `diffs` alone: with a 別表 change it would tell the model
-    「変わったのは附則だけ」, or call the article excerpts the whole of the
-    evidence. Refused until table_changes is part of the evidence (#56).
+    Removing matters as much as adding: the input may already carry a
+    pr_summary or a note from before #56, and skipping generation alone would
+    leave it in place.
     """
-    if data.get("table_changes"):
-        return "its tables changed (table_changes), which the prompt does not carry yet"
-    return None
+    if pr_summary is None:
+        data.pop("pr_summary", None)
+    else:
+        data["pr_summary"] = pr_summary
+    for d in data["diffs"]:
+        num = d["article_num"]
+        if num in withheld:
+            d.pop("annotation", None)
+            d["annotation_withheld"] = "table"
+            continue
+        d.pop("annotation_withheld", None)
+        if num in annotations:
+            d["annotation"] = annotations[num]
 
 
 def main():
@@ -544,10 +566,15 @@ def main():
         print(f"ERROR: {diff_path.name} is not annotated: {reason}. "
               "Pending diffs carry no AI prose; publish them with pending.py.")
         sys.exit(1)
-    reason = refuses_tables(data)
-    if reason:
-        print(f"ERROR: {diff_path.name} is not annotated: {reason} (#56).")
-        sys.exit(1)
+    # #56: a diff whose tables changed gets no pr_summary (its prompt is built
+    # from `diffs` alone, which do not carry the 別表), and its entries that
+    # hold a table get no note (their rows have lost merged cells and the
+    # like). Every other entry is annotated as usual.
+    has_tables = bool(data.get("table_changes"))
+    withheld = table_entry_keys(data)
+    appdx = diff_appdx_changed(data)
+    if withheld:
+        print(f"  no note for {len(withheld)} table entries: {', '.join(sorted(withheld))}")
     client = anthropic.Anthropic()
 
     # Build article context for cross-reference resolution
@@ -569,14 +596,20 @@ def main():
     )
 
     # 1. Generate PR summary
-    print("Generating PR summary...")
-    pr_prompt = build_pr_summary_prompt(data)
-    pr_summary = complete_json(client, MODEL, pr_prompt, max_tokens=4000)
-    problems = validate_pr_summary(pr_summary)
+    pr_summary = None
+    problems = []
+    if has_tables:
+        print("No PR summary: its tables changed (table_changes).")
+    else:
+        print("Generating PR summary...")
+        pr_prompt = build_pr_summary_prompt(data)
+        pr_summary = complete_json(client, MODEL, pr_prompt, max_tokens=4000)
+        problems = validate_pr_summary(pr_summary)
     if problems:
         print("ERROR: pr_summary failed validation: " + "; ".join(problems))
         sys.exit(1)
-    print(f"  Title: {pr_summary['title']}")
+    if pr_summary is not None:
+        print(f"  Title: {pr_summary['title']}")
 
     # 2. Generate per-article annotations, reusing the ones whose text is unchanged
     previous = load_previous_annotations(diff_path.name)
@@ -587,8 +620,13 @@ def main():
     for i, d in enumerate(data["diffs"]):
         num = d["article_num"]
         title = d.get("title_after") or d.get("title_before") or num
+        if num in withheld:
+            # Checked before the cache, so a note written for this entry
+            # before #56 is never reused.
+            continue
 
-        prompt = build_article_annotation_prompt(d, data["law_title"], all_articles_text)
+        prompt = build_article_annotation_prompt(d, data["law_title"], all_articles_text,
+                                                 appdx_changed=appdx)
         fp = fingerprint(prompt)
 
         prev = previous.get(num) or {}
@@ -620,15 +658,11 @@ def main():
         annotations[num] = annotation
 
     # 3. Save annotated data
-    data["pr_summary"] = pr_summary
-    for d in data["diffs"]:
-        num = d["article_num"]
-        if num in annotations:
-            d["annotation"] = annotations[num]
+    attach_annotations(data, pr_summary, annotations, withheld)
 
     print(
         f"  reused {reused} existing annotations, "
-        f"generated {len(data['diffs']) - reused - len(failures)}"
+        f"generated {len(data['diffs']) - len(withheld) - reused - len(failures)}"
     )
     if failures:
         # Writing a file with holes in it looks like success on the next run,

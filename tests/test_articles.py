@@ -1518,8 +1518,11 @@ def test_latest_change_is_none_for_a_deleted_article():
     assert page["latest_change"] is None
 
 
-def test_latest_change_is_none_for_a_diff_shipped_without_its_tables():
-    # N3: 335AC0000000105_2026-03-31_2026-04-01 is in SHIPPED_WITH_TABLE_CHANGES.
+def test_latest_change_is_none_for_a_diff_shipped_without_its_tables(monkeypatch):
+    # N3. The set is empty since #56 republished its two entries, so the
+    # rule is exercised on a stand-in entry.
+    monkeypatch.setattr(articles, "SHIPPED_WITH_TABLE_CHANGES",
+                        frozenset({"335AC0000000105_2026-03-31_2026-04-01"}))
     law = "335AC0000000105"
     changes = articles.collect_changes(
         [_doc("2026-04-01", [_entry("88", paragraphs_after=_p("本文"))], law_id=law)],
@@ -1871,3 +1874,29 @@ def test_prose_outside_the_closed_list_is_not_linked(ref):
         [{"ref": ref, "article_num": "", "context": ""}], {"第7条": "7", "第七条": "7"}, "306"
     )
     assert resolved[0]["has_page"] is False
+
+
+# --- #56: a change whose note was withheld because the entry holds a table ---
+
+def test_a_withheld_table_note_becomes_a_flagged_card_that_validates():
+    entry = _entry("306", annotation_withheld="table")
+    del entry["annotation"]
+    doc = _build([entry], _tree(_article("306", "第三百六条")))
+    card = doc["articles"][0]["changes"][0]
+    assert card["change_description"] == ""
+    assert card["description_withheld"] == "table"
+    assert not any("description" in e for e in articles.validate_articles(doc))
+
+
+def test_a_missing_note_without_the_flag_still_stops_the_run():
+    entry = _entry("306")
+    del entry["annotation"]
+    doc = _build([entry], _tree(_article("306", "第三百六条")))
+    assert "description_withheld" not in doc["articles"][0]["changes"][0]
+    assert any("has no description" in e for e in articles.validate_articles(doc))
+
+
+def test_a_flag_beside_a_description_is_rejected():
+    doc = _build([_entry("306", annotation_withheld="table")],
+                 _tree(_article("306", "第三百六条")))
+    assert any("withheld" in e for e in articles.validate_articles(doc))

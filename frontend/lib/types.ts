@@ -27,6 +27,9 @@ export interface ArticleDiff {
   paragraphs_after: Paragraph[];
   section_path: string[];
   annotation?: ArticleAnnotation;
+  /** "table" when annotate.py gave this entry no note because it holds a
+   *  table (#56). Rendered as TABLE_NOTE_WITHHELD, never as a blank. */
+  annotation_withheld?: "table";
   /** True when this entry is a 附則 (supplementary provision) of the amending
    * law rather than an article of the main text. e-Gov numbers 附則
    * independently, so its article_num is namespaced
@@ -252,6 +255,9 @@ export interface ArticleChange {
    *  Render from this field; never branch on `type` for the time label. */
   summary_basis: "before" | "after";
   change_description: string;
+  /** "table" when this change has no description because its entry holds a
+   *  table (#56); change_description is then empty. */
+  description_withheld?: "table";
   plain_summary: string;
   /** Shown as text on the history card, never as links: a reference written
    *  about an older version of this article may point at a moved provision. */

@@ -69,13 +69,15 @@ def test_article_gate_stays_closed_on_a_table_article():
         [{"num": "1", "text": rows}], [{"num": "1", "text": marker}])
 
 
-def test_annotate_refuses_a_diff_with_table_changes():
+def test_annotate_gives_a_diff_with_table_changes_no_pr_summary():
     # The pr_summary prompt is built from `diffs` alone; with a 別表 change it
     # would tell the model 「変わったのは附則だけ」 or call the article excerpts
-    # the whole of the evidence. Refused until table_changes is evidence (#56).
+    # the whole of the evidence (#56). Its articles are annotated one by one.
     import annotate
-    assert annotate.refuses_tables({"table_changes": [{"location": "appdx"}]})
-    assert annotate.refuses_tables({"diffs": []}) is None
+    data = {"diffs": [], "table_changes": [{"location": "appdx"}],
+            "pr_summary": {"title": "t"}}
+    annotate.attach_annotations(data, None, {}, set())
+    assert "pr_summary" not in data
 
 
 def test_a_shipped_diff_with_table_changes_is_not_explainer_eligible(tmp_path, monkeypatch):

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArticleChange } from "@/lib/types";
 import { jpDate } from "@/lib/format";
+import { TABLE_NOTE_WITHHELD } from "@/lib/table-changes";
 
 export function ArticleHistory({
   changes,
@@ -22,7 +23,14 @@ export function ArticleHistory({
             <p className="text-[13px] opacity-70">
               {jpDate(c.enforcement_date)}施行・{c.amendment_law_title}
             </p>
-            <p className="mt-2 whitespace-pre-wrap leading-[26px]">{c.change_description}</p>
+            {c.description_withheld === "table" ? (
+              // Keyed on the flag Python wrote, not on an empty description:
+              // a description missing for any other reason must not be
+              // explained as a table (validate_articles stops that run).
+              <p className="mt-2 text-[13px] leading-[22px] opacity-70">{TABLE_NOTE_WITHHELD}</p>
+            ) : (
+              <p className="mt-2 whitespace-pre-wrap leading-[26px]">{c.change_description}</p>
+            )}
             {c.plain_summary && (
               // The time label comes from summary_basis, which Python decided
               // on that amendment's own post-amendment text. Branching on

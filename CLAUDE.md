@@ -189,8 +189,9 @@ that shape:
   for 別表 that are Items rather than cells. A pair whose tables changed is
   written by default; the /diff page draws every entry not already on an
   Article's card (`frontend/lib/table-changes.ts`), and a 別表 change is never
-  called 「附則のみ」. No AI prose is grounded on one yet: `annotate.refuses_tables`
-  refuses it, explainer skips it, pending.py still withholds it (#56).
+  called 「附則のみ」. Such a diff gets no pr_summary, an entry holding a table
+  (`diff.table_entry_keys`) no note but `annotation_withheld`; explainer skips
+  it, pending.py withholds it (#56).
   `format_paragraph` keeps `[表]` by default because `articles.py` renders
   today's text with it, so its version gate stays closed on a table article.
 - A diff's proposer is copied from its timeline entry (searched by promulgation

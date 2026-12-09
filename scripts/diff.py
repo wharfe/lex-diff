@@ -425,14 +425,38 @@ def compute_stats(diffs: list[dict]) -> dict:
 INCLUDE_TABLES_FLAG = "--include-tables"
 
 
-# Shipped before tables_changed existed, with a table change it never saw
-# (measured on data/raw, #35 Gate 2 r3). They stay published as they are; no
-# AI prose may treat them as the whole of their amendment. Remove an entry
-# once #28 regenerates it.
-SHIPPED_WITH_TABLE_CHANGES = frozenset({
-    "335AC0000000105_2026-03-31_2026-04-01",
-    "415AC0000000057_2025-03-31_2025-04-01",
-})
+# Diffs shipped without the table change they contain: no AI prose may treat
+# them as the whole of their amendment. Empty since #56 republished the two
+# that were (335AC0000000105_2026-03-31_2026-04-01 and
+# 415AC0000000057_2025-03-31_2025-04-01) with their table_changes, checked
+# against houritsu (scripts/check_tables_houritsu.py). Kept, not deleted, so
+# a diff found in the same state again has a place to be named.
+SHIPPED_WITH_TABLE_CHANGES: frozenset[str] = frozenset()
+
+
+def table_entry_keys(doc: dict) -> set[str]:
+    """Entries of a diff with table changes that get no AI note (#56).
+
+    An entry is one when any line carries a table row or the [表] marker --
+    anywhere in the line, since a table inside an item is indented with 　 --
+    in any diff: an unchanged table is still written as rows that lost their
+    merged cells. Or when table_changes names it: a table under a List is
+    written as plain text, so its lines alone would miss it. annotate.py,
+    articles.py and the shipped-data checks all decide through this function.
+    """
+    locations = {c.get("location") for c in doc.get("table_changes") or []}
+    keys = set()
+    for e in doc.get("diffs", []):
+        lines = (e.get("lines_before") or []) + (e.get("lines_after") or [])
+        if e["article_num"] in locations or any("｜" in l or "[表]" in l for l in lines):
+            keys.add(e["article_num"])
+    return keys
+
+
+def appdx_changed(doc: dict) -> bool:
+    """Whether a 別表 (of the main text or of any 附則) changed in this diff."""
+    return any(str(c.get("location", "")).endswith("appdx")
+               for c in doc.get("table_changes") or [])
 
 
 def tables_changed(before_tree: dict, after_tree: dict) -> bool:
