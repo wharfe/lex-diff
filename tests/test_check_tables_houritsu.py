@@ -226,3 +226,125 @@ def test_a_pending_diff_given_explicitly_has_no_counterpart(tmp_path, repo):
     _write(tmp_path, DIFF_ID, doc)
     [(_, v)] = c.check([tmp_path / f"{DIFF_ID}.json"], repo, {})
     assert v.status == c.NO_COUNTERPART
+
+
+# --- Gate3 findings (codex) -------------------------------------------------------
+
+@pytest.mark.parametrize("opening", ['<table class="x">', "<table><tr>", "<TR>", "<td>一</td>"])
+def test_a_table_tag_this_parser_does_not_take_is_unreadable(opening):
+    # Read as an ordinary line, such a table would vanish from both ends and
+    # an unseen change would compare as OK.
+    md = f"---\nrevision_id: \"x\"\n---\n{opening}\n<tr>\n<td>一</td>\n</tr>\n</table>\n"
+    with pytest.raises(c.Unreadable):
+        c.parse_houritsu(md)
+
+
+@pytest.mark.parametrize("key", ["revision_before", "revision_after"])
+def test_missing_revision_ids_on_both_sides_have_no_counterpart(key):
+    doc = _doc()
+    doc.pop(key)
+    md = BEFORE if key == "revision_before" else AFTER
+    stripped = "\n".join(l for l in md.splitlines() if not l.startswith("revision_id:")) + "\n"
+    before, after = (stripped, AFTER) if key == "revision_before" else (BEFORE, stripped)
+    assert c.judge(doc, before, after, {}).status == c.NO_COUNTERPART
+
+
+def _accepted_after(change_after: str) -> str:
+    """Accept the rowspan 2→3 change, then judge `change_after`."""
+    target = '<td rowspan="2">第六十三条の二の二第一項</td>'
+    v = c.judge(_doc(), BEFORE, AFTER.replace(target, target.replace('"2"', '"3"'), 1), {})
+    assert v.status == c.UNVERIFIED
+    record = {DIFF_ID: {"hash": v.accept_hash, "reason": "読んだ"}}
+    return c.judge(_doc(), BEFORE, AFTER.replace(target, change_after, 1), record).status
+
+
+def test_an_acceptance_does_not_carry_over_to_other_attribute_values():
+    assert _accepted_after('<td rowspan="3">第六十三条の二の二第一項</td>') == c.ACCEPTED
+    assert _accepted_after('<td rowspan="4">第六十三条の二の二第一項</td>') == c.UNVERIFIED
+
+
+def test_an_acceptance_does_not_carry_over_to_a_longer_line_or_more_copies():
+    long_line = "備考　" + "あ" * 80
+    def judged(lines_added: list[str], record: dict) -> c.Verdict:
+        lines = AFTER.splitlines()
+        at = next(i for i, l in enumerate(lines) if l.startswith("## 別表"))
+        lines[at + 1:at + 1] = lines_added
+        return c.judge(_doc(), BEFORE, "\n".join(lines) + "\n", record)
+    v = judged([long_line], {})
+    record = {DIFF_ID: {"hash": v.accept_hash, "reason": "読んだ"}}
+    assert judged([long_line], record).status == c.ACCEPTED
+    assert judged([long_line + "い"], record).status == c.UNVERIFIED
+    assert judged([long_line, long_line], record).status == c.UNVERIFIED
+
+
+# --- Gate3 findings (intent alignment) ----------------------------------------------
+
+class _FakeHouritsu:
+    def __init__(self, *a, **k):
+        pass
+
+    def prepare(self, fetch):
+        pass
+
+    def range_for(self, law_id, day):
+        return BEFORE, AFTER
+
+
+def test_pending_diffs_in_the_default_input_do_not_change_the_exit_code(monkeypatch):
+    monkeypatch.setattr(c, "default_inputs", lambda: ([FIX / f"{DIFF_ID}.json"], 25))
+    monkeypatch.setattr(c, "Houritsu", _FakeHouritsu)
+    monkeypatch.setattr(c, "load_accepted", lambda: {})
+    assert c.main(["--no-fetch"]) == 0
+
+
+def test_two_files_for_one_law_have_no_counterpart(tmp_path):
+    r = tmp_path / "houritsu"
+    r.mkdir()
+    _git(r, "init", "-q", "-b", "main")
+    # Both files have a version before the day and change on it, so only the
+    # ambiguity itself can make this fail to find a range.
+    _commit(r, "laws/act/335/335AC0000000105.md", "a0\n", "2026-03-30T15:00:00Z")
+    _commit(r, "laws/old/335/335AC0000000105.md", "b0\n", "2026-03-30T15:00:00Z")
+    _commit(r, "laws/act/335/335AC0000000105.md", "a1\n", "2026-03-31T15:00:00Z")
+    _commit(r, "laws/old/335/335AC0000000105.md", "b1\n", "2026-03-31T15:00:00Z")
+    found = c.Houritsu(r, ref="main").range_for("335AC0000000105", "2026-04-01")
+    assert isinstance(found, str) and "2" in found
+
+
+@pytest.mark.parametrize("td", ["<td rowspan=2>一</td>", "<td rowspan='2'>一</td>"])
+def test_an_attribute_this_parser_cannot_read_is_unreadable(td):
+    md = f"---\nrevision_id: \"x\"\n---\n<table>\n<tr>\n{td}\n</tr>\n</table>\n"
+    with pytest.raises(c.Unreadable):
+        c.parse_houritsu(md)
+
+
+# --- Gate3 findings (Claude review) ----------------------------------------------
+
+@pytest.mark.parametrize("heading", ["## 別記様式（第五条関係）", "### 別表第一（附則第二条関係）",
+                                     "## 付録", "## 様式第一"])
+def test_outside_changes_in_any_appendix_section_are_unverified(heading):
+    def md(note):
+        return f"---\nrevision_id: \"x\"\n---\n## 附　則\n{heading}\n{note}\n"
+    doc = {"law_id": "x", "date_before": "a", "date_after": "b"}
+    before, after = c.parse_houritsu(md("一　旧")), c.parse_houritsu(md("一　新"))
+    assert before.appdx_outside != after.appdx_outside
+
+
+def test_several_cells_on_one_line_are_unreadable():
+    md = "---\nrevision_id: \"x\"\n---\n<table>\n<tr>\n<td>a</td><td>b</td>\n</tr>\n</table>\n"
+    with pytest.raises(c.Unreadable):
+        c.parse_houritsu(md)
+
+
+def test_a_broken_input_file_is_exit_2(tmp_path):
+    bad = tmp_path / "x.json"
+    bad.write_text("{not json")
+    assert c.main(["--no-fetch", str(bad)]) == 2
+
+
+def test_a_missing_key_in_the_input_is_exit_2(tmp_path, monkeypatch):
+    bad = tmp_path / "x.json"
+    bad.write_text("{}")
+    monkeypatch.setattr(c, "Houritsu", _FakeHouritsu)
+    monkeypatch.setattr(c, "load_accepted", lambda: {})
+    assert c.main(["--no-fetch", str(bad)]) == 2

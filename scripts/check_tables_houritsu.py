@@ -45,13 +45,19 @@ DIFF_ID_RE = re.compile(r"^[0-9A-Z]+_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$")
 TD_RE = re.compile(r"^<td(\s[^>]*)?>(.*)</td>$")
 ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
 TAG_RE = re.compile(r"<[^>]+>")
+TABLE_TAG_RE = re.compile(r"</?\s*(table|thead|tbody|tr|td|th)\b", re.I)
 REVISION_RE = re.compile(r'^revision_id:\s*"?([^"\s]+)"?\s*$', re.M)
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+# lex-diff pools every Appdx* (別表, 別記様式, 付録 …) of the main text and of
+# each 附則, so the houritsu side watches the same: any heading of these, at
+# any depth (a 附則's 別表 is ###).
+APPDX_HEADING_RE = re.compile(r"^(別表|別記|様式|付録|別図|別紙)")
 
 OK, ACCEPTED, MISMATCH, UNVERIFIED, NO_COUNTERPART = (
     "OK", "ACCEPTED", "MISMATCH", "UNVERIFIED", "NO_COUNTERPART")
 PASSING = {OK, ACCEPTED}
 EXAMPLES = 5
+DISPLAY_WIDTH = 160
 
 
 class Unreadable(Exception):
@@ -71,7 +77,12 @@ def normalize_cell(text: str) -> str:
 
 
 def _attrs(raw: str | None) -> str:
-    return " ".join(f'{k}="{v}"' for k, v in sorted(ATTR_RE.findall(raw or "")))
+    """The <td> attributes, sorted. Only key="value" is understood; anything
+    else would drop out of the comparison and hide a rowspan change."""
+    raw = raw or ""
+    if ATTR_RE.sub("", raw).strip():
+        raise Unreadable(f"<td> attributes this script cannot read: {raw.strip()[:60]!r}")
+    return " ".join(f'{k}="{v}"' for k, v in sorted(ATTR_RE.findall(raw)))
 
 
 # --- houritsu side -----------------------------------------------------------
@@ -100,14 +111,22 @@ def parse_houritsu(md: str) -> HouritsuTables:
     for lineno, raw in enumerate(md.splitlines(), 1):
         line = raw.strip()
         heading = HEADING_RE.match(line)
-        if not in_table and heading and len(heading.group(1)) <= 2:
-            in_appdx = heading.group(2).startswith("別表")
+        if not in_table and heading:
+            if APPDX_HEADING_RE.match(heading.group(2)):
+                in_appdx = True
+            elif len(heading.group(1)) <= 2:
+                in_appdx = False
         if line == "<table>":
             if in_table:
                 raise Unreadable(f"line {lineno}: nested <table>")
             in_table = True
             continue
         if not in_table:
+            # A table opened any other way (attributes, several tags on one
+            # line, upper case) would be read as plain text and vanish from
+            # both ends, so an unseen change would compare equal.
+            if TABLE_TAG_RE.search(line):
+                raise Unreadable(f"line {lineno}: table markup outside a bare <table>: {line[:60]!r}")
             if in_appdx and line:
                 out.appdx_outside[line] += 1
             continue
@@ -125,6 +144,8 @@ def parse_houritsu(md: str) -> HouritsuTables:
             out.rows[tuple(row)] += 1
             row = None
         elif (td := TD_RE.match(line)) and row is not None:
+            if re.search(r"</?td\b", td.group(2), re.I):
+                raise Unreadable(f"line {lineno}: several cells on one line")
             text = normalize_cell(td.group(2))
             row.append(text)
             out.cells[text] += 1
@@ -214,7 +235,11 @@ def attribute_only_changes(before: HouritsuTables, after: HouritsuTables) -> lis
         by_attr = sum(abs(after.attr_cells[(a, t)] - before.attr_cells[(a, t)])
                       for a in attrs_of[t])
         if by_attr > abs(after.cells[t] - before.cells[t]):
-            found.append(t)
+            # The counts per attribute go into the finding (and so into an
+            # acceptance hash): accepting rowspan 2→3 must not accept 2→4.
+            counts = ", ".join(f"{a or '属性なし'} {before.attr_cells[(a, t)]}→{after.attr_cells[(a, t)]}"
+                               for a in sorted(attrs_of[t]))
+            found.append(f"{t} [{counts}]")
     return found
 
 
@@ -244,7 +269,8 @@ def judge(doc: dict, before_md: str, after_md: str, accepted: dict) -> Verdict:
     before, after = parse_houritsu(before_md), parse_houritsu(after_md)
     for side, tables, want in (("前", before, revision_id(doc.get("revision_before"))),
                                ("後", after, revision_id(doc.get("revision_after")))):
-        if tables.revision_id != want:
+        # Two missing ids are not a match: neither version was established.
+        if want is None or tables.revision_id is None or tables.revision_id != want:
             return Verdict(NO_COUNTERPART, [f"版の ID が合わない（{side}）: houritsu "
                                             f"{tables.revision_id} / lex-diff {want}"])
     lex = lex_tables(doc)
@@ -257,15 +283,21 @@ def judge(doc: dict, before_md: str, after_md: str, accepted: dict) -> Verdict:
     if mismatch:
         return Verdict(MISMATCH, mismatch)
 
-    findings = [f"lex-diff の表の外の変更: {line[:60]}" for line in lex.outside]
+    # Findings are kept whole, counts included: they are what an acceptance
+    # hash is taken over, so a truncated one would let a different change
+    # with the same first characters inherit the acceptance. main() shortens
+    # them for display only.
+    findings = [f"lex-diff の表の外の変更: {line}" for line in lex.outside]
     out_added, out_removed = _delta(before.appdx_outside, after.appdx_outside)
-    findings += [f"houritsu の別表の表の外の変更: +{line[:60]}" for line in out_added]
-    findings += [f"houritsu の別表の表の外の変更: -{line[:60]}" for line in out_removed]
-    findings += [f"属性だけの変更: {t[:60]}" for t in attribute_only_changes(before, after)]
+    findings += [f"houritsu の別表の表の外の変更: +{line} ×{n}" for line, n in sorted(out_added.items())]
+    findings += [f"houritsu の別表の表の外の変更: -{line} ×{n}" for line, n in sorted(out_removed.items())]
+    findings += [f"属性だけの変更: {t}" for t in attribute_only_changes(before, after)]
     if not findings:
         return Verdict(OK, [])
     digest = accept_hash(doc, findings)
     record = accepted.get(diff_id_of(doc), {})
+    if not isinstance(record, dict):
+        raise Unreadable(f"{ACCEPTED_PATH.name}: {diff_id_of(doc)} is not an object")
     if record.get("hash") == digest:
         return Verdict(ACCEPTED, [f"受け入れ済み: {record.get('reason', '')}"], digest)
     return Verdict(UNVERIFIED, findings, digest)
@@ -281,7 +313,7 @@ class Houritsu:
     def __init__(self, repo: Path, ref: str = HOURITSU_REF):
         self.repo = repo
         self.ref = ref
-        self._paths: dict[str, str] | None = None
+        self._paths: dict[str, list[str]] | None = None
 
     def git(self, *args: str) -> str:
         r = subprocess.run(["git", "-C", str(self.repo), *args],
@@ -303,28 +335,41 @@ class Houritsu:
         if self.git("rev-list", "--merges", "-n", "1", self.ref).strip():
             raise Unreadable("houritsu history has a merge commit; the range is ambiguous")
 
-    def path_of(self, law_id: str) -> str | None:
+    def paths_of(self, law_id: str) -> list[str]:
         if self._paths is None:
             names = self.git("ls-tree", "-r", "--name-only", self.ref, "--", "laws")
-            self._paths = {Path(n).stem: n for n in names.splitlines() if n.endswith(".md")}
-        return self._paths.get(law_id)
+            self._paths = {}
+            for n in names.splitlines():
+                if n.endswith(".md"):
+                    self._paths.setdefault(Path(n).stem, []).append(n)
+        return self._paths.get(law_id, [])
 
     def range_for(self, law_id: str, day: str) -> tuple[str, str] | str:
         """(before, after) file text for every commit on `day` (JST), or why
         there is none."""
-        path = self.path_of(law_id)
-        if path is None:
+        paths = self.paths_of(law_id)
+        if not paths:
             return f"houritsu に {law_id} のファイルが無い"
+        if len(paths) > 1:
+            # Picking one would be a guess about which file is the law.
+            return f"houritsu に {law_id} のファイルが {len(paths)} つある: {', '.join(paths)}"
+        path = paths[0]
         log = self.git("log", "--reverse", "--format=%H %at", self.ref, "--", path)
         same_day = [sha for sha, ts in (l.split() for l in log.splitlines())
                     if datetime.fromtimestamp(int(ts), JST).date().isoformat() == day]
         if not same_day:
             return f"houritsu に {day} のコミットが無い"
-        r = subprocess.run(["git", "-C", str(self.repo), "show", f"{same_day[0]}^:{path}"],
-                           capture_output=True, text=True)
-        if r.returncode != 0:
-            return f"houritsu の {day} の前の版が無い"
-        return r.stdout, self.git("show", f"{same_day[-1]}:{path}")
+        # "No earlier version" only when there is none: no parent commit, or
+        # the file is not in it. Any other failure of git show (a blob the
+        # partial clone cannot fetch offline) is not a verdict.
+        parent = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "--verify", "-q",
+                                 f"{same_day[0]}^"], capture_output=True, text=True)
+        if parent.returncode != 0:
+            return f"houritsu の {day} の前の版が無い（親コミットなし）"
+        if not self.git("ls-tree", "--name-only", parent.stdout.strip(), "--", path).strip():
+            return f"houritsu の {day} の前の版が無い（親にファイルなし）"
+        return (self.git("show", f"{parent.stdout.strip()}:{path}"),
+                self.git("show", f"{same_day[-1]}:{path}"))
 
 
 # --- inputs ------------------------------------------------------------------------
@@ -404,10 +449,14 @@ def main(argv: list[str] | None = None) -> int:
     except Unreadable as e:
         print(f"Error: {e}")
         return 2
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as e:
+        # A malformed input or record is not a verdict; exit 1 would read as one.
+        print(f"Error: 入力を読めない: {type(e).__name__}: {e}")
+        return 2
     for did, v in results:
         print(f"{v.status:<15} {did}")
         for d in v.details:
-            print(f"    {d}")
+            print(f"    {d if len(d) <= DISPLAY_WIDTH else d[:DISPLAY_WIDTH] + '…'}")
         if v.status == UNVERIFIED:
             print(f"    受け入れるなら {ACCEPTED_PATH.name} に hash {v.accept_hash} と理由を記録")
     counts = Counter(v.status for _, v in results)
