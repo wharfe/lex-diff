@@ -91,8 +91,10 @@ that shape:
   instead. An amendment whose 本則 is untouched still has its 附則 as evidence —
   dropping it left the prompt empty and the model wrote from memory.
 - The evidence excerpt must contain the change. `changed_excerpt()` centres on
-  the SequenceMatcher opcodes; when it still has to trim, it says so in the
-  prompt rather than claiming the excerpt is the whole of the evidence.
+  the SequenceMatcher opcodes and fills its 60-line budget with changed lines
+  before context (#69). The prompt's claim follows what was cut (#70): changed
+  lines dropped → 「根拠の一部」; only unchanged lines cut → the changes are the whole evidence
+  and 「…」 marks gaps not to be filled in; nothing cut → the original wording.
 - A truncated answer is a failure, not a cheaper answer. `llm.response_text()`
   raises on `stop_reason == "max_tokens"`; storing the fragment as prose once
   shipped raw JSON to readers.
@@ -211,7 +213,9 @@ that shape:
   judged by content: `--check` rebuilds and compares, because e-Gov updates a
   pending revision's text without changing its id.
 - A cross-reference links only when the label resolves to exactly one article:
-  a ref naming several (`MULTI_ARTICLE_CONNECTIVES`) stays plain text, and a
+  a ref naming several (`MULTI_ARTICLE_CONNECTIVES`) stays plain text, so does
+  one whose tail after the alias (label or Arabic `display_num`) is not on the
+  `_SINGLE_ARTICLE_TAIL` allowlist (#72: 第7条と第8条, ノ四, 以下), and a
   `context` sentence survives only when its target's own page kept its summary.
   A missing link is fine; a wrong one is the failure this feature most fears.
 
