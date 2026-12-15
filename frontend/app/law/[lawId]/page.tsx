@@ -99,6 +99,10 @@ export default async function LawPage({
           <span className="opacity-30">/</span>
           <span className="font-bold">{data.law_title}</span>
         </div>
+        {/* The page had no h1 at all, and the queries it loses (「不動産登記法 改正」,
+            #6) are the ones whose wording sits only in <title>. One template string
+            so React emits a single text node — the acceptance check greps for it. */}
+        <h1 className="text-[20px] font-bold mb-1">{`${data.law_title}の改正履歴`}</h1>
         <p className="text-[13px] opacity-40 font-mono mb-4">
           {data.law_num}
         </p>
